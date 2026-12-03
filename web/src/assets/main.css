@@ -740,6 +740,28 @@ html[data-theme='dark'][data-palette='cool'],
   color: var(--bg);
 }
 
+#relay-messages {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-end;
+  gap: 8px;
+  padding-inline: 16px;
+  pointer-events: none;
+}
+
+#relay-messages .relay-message {
+  position: static;
+  max-width: 100%;
+  pointer-events: auto;
+}
+
+.relay-message-content {
+  overflow-wrap: anywhere;
+}
+
 .el-message {
   --el-message-bg-color: var(--surface);
   --el-message-border-color: var(--border);

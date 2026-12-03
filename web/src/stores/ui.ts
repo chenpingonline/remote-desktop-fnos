@@ -62,6 +62,8 @@ export function toast(message: string, options: ToastOptions = {}): string {
     duration: options.duration ?? 3200,
     showClose: true,
     grouping: true,
+    appendTo: "#relay-messages",
+    placement: "top-right",
     customClass: "relay-message",
     message: h("div", { class: "relay-message-content" }, [
       h("p", message),
