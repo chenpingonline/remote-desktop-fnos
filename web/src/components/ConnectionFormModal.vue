@@ -53,12 +53,15 @@ interface ConnectionFormState {
 const form = reactive<ConnectionFormState>({} as ConnectionFormState);
 const errors = reactive<Record<string, string>>({});
 const busy = ref(false);
-const authModes = [
+const credentialModes = [
   { value: "prompt", label: "连接时输入" },
   { value: "existing", label: "使用已有" },
   { value: "new", label: "新建" },
 ] as const;
-const authMode = ref<"prompt" | "existing" | "new">("prompt");
+const authModes = computed(() => form.protocol === "VNC"
+  ? [...credentialModes, { value: "none", label: "无密码" } as const]
+  : credentialModes);
+const authMode = ref<"prompt" | "existing" | "new" | "none">("prompt");
 const pickerOpen = ref(false);
 const query = ref("");
 const login = reactive({ username: "", domain: "", password: "" });
@@ -139,6 +142,7 @@ function resetForm() {
     const once = pendingLogin(props.connection.id, props.connection.version);
     if (once) Object.assign(login, once);
     authMode.value = form.credentialId ? "existing" : once ? "new" : "prompt";
+    if (form.protocol === "VNC" && props.connection.settings?.authMode === "none") authMode.value = "none";
     const linked = wolByConnection(props.connection.id);
     form.wolEnabled = Boolean(linked);
     form.wolMac = linked?.mac || "";
@@ -178,7 +182,7 @@ function validate() {
   if (form.host.includes(" ")) errors.host = "主机地址不能包含空格";
   if (authMode.value === "new") {
     if (form.protocol === "RDP" && !login.username.trim()) errors.username = "请填写用户名";
-    if (!login.password) errors.password = "请填写密码";
+    if (form.protocol === "VNC" && !login.password) errors.password = "请填写密码";
   }
   if (form.wolEnabled) {
     const mac = form.wolMac.trim();
@@ -196,6 +200,7 @@ async function submit() {
   try {
     const saved = await saveConnection({
       ...form,
+      authMode: authMode.value === "none" ? "none" : "password",
       port: Number(form.port),
       tags: form.tags
         .split(/[,，]/)
@@ -309,10 +314,10 @@ async function submit() {
             @click="setProtocol(item.value)"
           >
             <span class="flex min-w-0 flex-col gap-0.5 leading-tight">
-              <span class="font-mono text-[12px] font-bold text-ink">{{
+              <span class="font-mono text-ui-12 font-bold text-ink">{{
                 item.label
               }}</span>
-              <span class="text-[10.5px] text-faint">{{ item.hint }}</span>
+              <span class="text-ui-10.5 text-faint">{{ item.hint }}</span>
             </span>
             <span
               class="ml-auto h-3 w-3 rounded-full border"
@@ -328,7 +333,7 @@ async function submit() {
 
       <el-form-item label="认证方式">
         <div class="flex flex-wrap items-center gap-2">
-          <div role="group" aria-label="认证方式" class="inline-flex rounded-lg border border-line bg-soft p-0.5">
+          <div role="group" aria-label="认证方式" class="inline-flex flex-wrap rounded-lg border border-line bg-soft p-0.5">
             <button v-for="mode in authModes" :key="mode.value" type="button"
               class="rounded-md px-2.5 py-1 text-xs font-semibold"
               :class="authMode === mode.value ? 'bg-ink text-surface' : 'text-muted hover:text-ink'"
@@ -349,7 +354,7 @@ async function submit() {
             <el-input v-model="login.domain" aria-label="域（可选）" autocomplete="off" />
           </el-form-item>
         </template>
-        <el-form-item label="密码" :error="errors.password">
+        <el-form-item :label="form.protocol === 'RDP' ? '密码（可选）' : '密码'" :error="errors.password">
           <el-input v-model="login.password" type="password" show-password aria-label="密码" autocomplete="new-password" />
         </el-form-item>
         <el-form-item>

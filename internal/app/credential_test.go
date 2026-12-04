@@ -7,6 +7,25 @@ import (
 	"testing"
 )
 
+func TestCreateBlankPasswordCredential(t *testing.T) {
+	a := testApp(t)
+	created := object(t, call(a, "alice", "POST", "/credentials", Credential{
+		Name: "local desktop", Type: "rdp", Username: "desktop-user",
+	}))
+	login, err := a.login(Connection{CredentialID: created["id"].(string)}, "alice")
+	if err != nil || login.Username != "desktop-user" || login.Password != "" {
+		t.Fatal("saved RDP login did not retain the named account and empty password", err)
+	}
+	for _, invalid := range []Credential{
+		{Name: "missing RDP user", Type: "rdp", Username: " "},
+		{Name: "missing VNC password", Type: "vnc"},
+	} {
+		if w := call(a, "alice", "POST", "/credentials", invalid); w.Code != http.StatusBadRequest {
+			t.Fatalf("%s returned %d", invalid.Name, w.Code)
+		}
+	}
+}
+
 func TestCredentialDisplayAndPasswordPreservation(t *testing.T) {
 	a := testApp(t)
 	created := object(t, call(a, "alice", "POST", "/credentials", map[string]any{"name": "work", "type": "rdp", "username": "alice", "domain": "WORK", "password": "original-secret"}))

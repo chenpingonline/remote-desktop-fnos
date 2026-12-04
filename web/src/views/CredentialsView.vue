@@ -99,7 +99,7 @@ function runSecurityCheck() { toast('密码由后端加密保存，不提供明�
           v-for="tab in typeTabs"
           :key="tab.id"
           type="button"
-          class="flex h-10 flex-none items-center gap-1.5 rounded-lg px-2.5 text-[11px] font-semibold transition sm:h-[30px]"
+          class="flex h-10 flex-none items-center gap-1.5 rounded-lg px-2.5 text-ui-11 font-semibold transition sm:h-[30px]"
           :class="typeFilter === tab.id ? 'bg-inset text-ink' : 'text-faint hover:bg-soft hover:text-muted'"
           @click="typeFilter = tab.id"
         >
@@ -110,7 +110,7 @@ function runSecurityCheck() { toast('密码由后端加密保存，不提供明�
         <el-input v-model="search" clearable placeholder="搜索名称或用户名" class="min-w-[140px] flex-1">
           <template #prefix><Search :size="14" class="text-faint" /></template>
         </el-input>
-        <span class="hidden items-center gap-1 whitespace-nowrap text-[10px] font-medium sm:flex" :class="weakCount ? 'text-warning' : 'text-success'">
+        <span class="hidden items-center gap-1 whitespace-nowrap text-ui-10 font-medium sm:flex" :class="weakCount ? 'text-warning' : 'text-success'">
           <ShieldAlert v-if="weakCount" :size="12" />
           <ShieldCheck v-else :size="12" />
           {{ weakCount ? `${weakCount} 项强度较弱` : '后端加密保存' }}
@@ -144,19 +144,19 @@ function runSecurityCheck() { toast('密码由后端加密保存，不提供明�
       </div>
       <div v-else class="panel flex flex-col items-center gap-2 px-6 py-10 text-center">
         <span class="mb-1 grid h-12 w-12 place-items-center rounded-xl border border-line bg-soft text-faint"><Eye :size="22" /></span>
-        <h3 class="text-[14px] font-bold text-ink">没有找到相关凭据</h3>
-        <p class="text-[10.5px] text-faint">尝试更换搜索关键词或凭据类型，也可以新建一项凭据。</p>
+        <h3 class="text-ui-14 font-bold text-ink">没有找到相关凭据</h3>
+        <p class="text-ui-10.5 text-faint">尝试更换搜索关键词或凭据类型，也可以新建一项凭据。</p>
         <el-button size="small" @click="search = ''; typeFilter = 'all'">重置筛选</el-button>
       </div>
     </template>
 
     <div v-else class="panel flex flex-col items-center gap-2 px-6 py-10 text-center">
       <span class="mb-2 grid h-12 w-12 place-items-center rounded-[15px] border border-line bg-soft text-muted"><LockKeyhole :size="26" /></span>
-      <p class="text-[11px] font-bold uppercase tracking-[0.16em] text-faint">Vault locked</p>
-      <h3 class="text-[18px] font-bold text-ink">保险库已锁定</h3>
-      <p class="mb-2 max-w-[360px] text-[11px] leading-6 text-faint">为保护你的凭据，所有内容已隐藏。展开后可编辑或删除凭据。</p>
+      <p class="text-ui-11 font-bold uppercase tracking-[0.16em] text-faint">Vault locked</p>
+      <h3 class="text-ui-18 font-bold text-ink">保险库已锁定</h3>
+      <p class="mb-2 max-w-[360px] text-ui-11 leading-6 text-faint">为保护你的凭据，所有内容已隐藏。展开后可编辑或删除凭据。</p>
       <el-button type="primary" @click="toggleLock"><Unlock :size="15" class="mr-1.5" />解锁保险库</el-button>
-      <span class="mt-1 text-[10px] text-faint">这里只折叠列表；访问权限由 NAS 登录身份控制。</span>
+      <span class="mt-1 text-ui-10 text-faint">这里只折叠列表；访问权限由 NAS 登录身份控制。</span>
     </div>
 
     <CredentialFormModal :open="formOpen" :credential="editingCredential" @close="formOpen = false" @saved="formOpen = false" />

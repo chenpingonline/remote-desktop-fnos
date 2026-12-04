@@ -196,7 +196,7 @@ async function submit() {
             v-for="color in colors"
             :key="color.value"
             type="button"
-            class="grid h-6 w-6 place-items-center rounded-full text-[11px] font-extrabold text-[#243012] shadow-[inset_0_0_0_1px_rgba(0,0,0,0.08)] transition hover:scale-105"
+            class="grid h-6 w-6 place-items-center rounded-full text-ui-11 font-extrabold text-[#243012] shadow-[inset_0_0_0_1px_rgba(0,0,0,0.08)] transition hover:scale-105"
             :class="
               form.color === color.value
                 ? 'ring-2 ring-ink ring-offset-2 ring-offset-surface'

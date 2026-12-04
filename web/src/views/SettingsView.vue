@@ -11,6 +11,7 @@ import {
   rawConnection,
   refreshWorkspace,
 } from "../stores/app";
+import { defaultSettings, uiFontLimits } from "../data/seed";
 import { api } from "../api";
 import { toast } from "../stores/ui";
 import type { AccentName, ThemeMode, Density, PaletteName } from "../types";
@@ -90,6 +91,10 @@ function setTheme(value: ThemeMode) {
 }
 function setAccent(value: AccentName) {
   state.settings.accent = value;
+}
+function resetFont() {
+  state.settings.uiFontSize = defaultSettings.uiFontSize;
+  state.settings.uiFontWeight = defaultSettings.uiFontWeight;
 }
 async function reload() {
   trusts.value = await allPages("/certificate-trust");
@@ -179,10 +184,29 @@ onMounted(() => {
           </el-form>
         </template>
         <template v-else-if="activeTab === 'appearance'">
+          <div class="mb-4 flex flex-wrap items-center gap-x-9 gap-y-3 border-b border-line pb-4">
+            <div class="flex max-w-full items-center gap-2">
+              <label for="ui-font-size" class="shrink-0 text-ui-13 font-semibold text-ink">字体大小</label>
+              <el-input-number id="ui-font-size" :model-value="state.settings.uiFontSize"
+                v-bind="uiFontLimits.size" :step="1" :value-on-clear="defaultSettings.uiFontSize"
+                controls-position="right" class="min-w-0 max-w-36"
+                @change="value => state.settings.uiFontSize = value ?? defaultSettings.uiFontSize">
+                <template #suffix>px</template>
+              </el-input-number>
+            </div>
+            <div class="flex max-w-full items-center gap-2">
+              <label for="ui-font-weight" class="shrink-0 text-ui-13 font-semibold text-ink">字体粗细</label>
+              <el-input-number id="ui-font-weight" :model-value="state.settings.uiFontWeight"
+                v-bind="uiFontLimits.weight" :step="50" :precision="0" :value-on-clear="defaultSettings.uiFontWeight"
+                controls-position="right" class="min-w-0 max-w-36"
+                @change="value => state.settings.uiFontWeight = value ?? defaultSettings.uiFontWeight" />
+            </div>
+            <el-button @click="resetFont">恢复默认字体</el-button>
+          </div>
           <div>
             <div class="mb-2.5 flex items-baseline justify-between">
-              <span class="text-[13px] font-bold text-ink">界面主题</span
-              ><small class="text-[9px] font-bold tracking-[0.13em] text-faint"
+              <span class="text-ui-13 font-bold text-ink">界面主题</span
+              ><small class="text-ui-9 font-bold tracking-[0.13em] text-faint"
                 >THEME</small
               >
             </div>
@@ -223,10 +247,10 @@ onMounted(() => {
                   class="flex items-center justify-between px-1 pb-0.5 pt-2"
                 >
                   <span class="flex flex-col gap-px"
-                    ><strong class="text-[11.5px] font-semibold text-ink">{{
+                    ><strong class="text-ui-11.5 font-semibold text-ink">{{
                       theme.label
                     }}</strong
-                    ><small class="text-[10.5px] text-faint">{{
+                    ><small class="text-ui-10.5 text-faint">{{
                       theme.description
                     }}</small></span
                   >
@@ -248,8 +272,8 @@ onMounted(() => {
 
           <div class="mt-5 border-t border-line pt-4">
             <div class="mb-2.5 flex items-baseline justify-between">
-              <span class="text-[13px] font-bold text-ink">强调色</span
-              ><small class="text-[9px] font-bold tracking-[0.13em] text-faint"
+              <span class="text-ui-13 font-bold text-ink">强调色</span
+              ><small class="text-ui-9 font-bold tracking-[0.13em] text-faint"
                 >ACCENT</small
               >
             </div>
@@ -258,7 +282,7 @@ onMounted(() => {
                 v-for="accent in accents"
                 :key="accent.value"
                 type="button"
-                class="flex h-[34px] items-center gap-2 rounded-lg border px-2.5 pr-3 text-[11.5px] font-medium text-muted transition hover:bg-soft"
+                class="flex h-[34px] items-center gap-2 rounded-lg border px-2.5 pr-3 text-ui-11.5 font-medium text-muted transition hover:bg-soft"
                 :class="
                   state.settings.accent === accent.value
                     ? 'border-faint bg-soft'
@@ -276,15 +300,15 @@ onMounted(() => {
                 >{{ accent.label }}
               </button>
             </div>
-            <p class="mt-3 flex items-center gap-1.5 text-[11.5px] text-faint">
+            <p class="mt-3 flex items-center gap-1.5 text-ui-11.5 text-faint">
               <Zap :size="11" />强调色会应用在按钮、图表、品牌标识与高亮状态上。
             </p>
           </div>
 
           <div class="mt-5 border-t border-line pt-4">
             <div class="mb-2.5 flex items-baseline justify-between">
-              <span class="text-[13px] font-bold text-ink">界面配色</span
-              ><small class="text-[9px] font-bold tracking-[0.13em] text-faint"
+              <span class="text-ui-13 font-bold text-ink">界面配色</span
+              ><small class="text-ui-9 font-bold tracking-[0.13em] text-faint"
                 >PALETTE</small
               >
             </div>
@@ -317,10 +341,10 @@ onMounted(() => {
                   ></i>
                 </span>
                 <span class="flex flex-col gap-px">
-                  <strong class="text-[11.5px] font-semibold text-ink">{{
+                  <strong class="text-ui-11.5 font-semibold text-ink">{{
                     isDark ? palette.darkLabel : palette.label
                   }}</strong>
-                  <small class="text-[10.5px] text-faint">{{
+                  <small class="text-ui-10.5 text-faint">{{
                     isDark ? palette.darkDescription : palette.description
                   }}</small>
                 </span>
@@ -337,7 +361,7 @@ onMounted(() => {
                 /></span>
               </button>
             </div>
-            <p id="palette-hint" class="mt-3 flex items-center gap-1.5 text-[11.5px] text-faint">
+            <p id="palette-hint" class="mt-3 flex items-center gap-1.5 text-ui-11.5 text-faint">
               <component :is="isDark ? Moon : Sun" :size="11" aria-hidden="true" />
               配色同时适用于浅色与深色模式，预览随当前主题切换。
             </p>
@@ -345,8 +369,8 @@ onMounted(() => {
 
           <div class="mt-5 border-t border-line pt-4">
             <div class="mb-2.5 flex items-baseline justify-between">
-              <span class="text-[13px] font-bold text-ink">显示密度</span
-              ><small class="text-[9px] font-bold tracking-[0.13em] text-faint"
+              <span class="text-ui-13 font-bold text-ink">显示密度</span
+              ><small class="text-ui-9 font-bold tracking-[0.13em] text-faint"
                 >DENSITY</small
               >
             </div>
@@ -370,10 +394,10 @@ onMounted(() => {
                   ><i class="h-[3px] rounded-sm bg-line-strong"></i
                 ></span>
                 <span class="flex flex-1 flex-col gap-px"
-                  ><strong class="text-[12.5px] font-semibold text-ink">{{
+                  ><strong class="text-ui-12.5 font-semibold text-ink">{{
                     density.label
                   }}</strong
-                  ><small class="text-[10.5px] text-faint">{{
+                  ><small class="text-ui-10.5 text-faint">{{
                     density.description
                   }}</small></span
                 >
@@ -391,16 +415,16 @@ onMounted(() => {
 
           <div class="mt-5 border-t border-line pt-4">
             <div class="mb-2.5 flex items-baseline justify-between">
-              <span class="text-[13px] font-bold text-ink">动效</span
-              ><small class="text-[9px] font-bold tracking-[0.13em] text-faint"
+              <span class="text-ui-13 font-bold text-ink">动效</span
+              ><small class="text-ui-9 font-bold tracking-[0.13em] text-faint"
                 >MOTION</small
               >
             </div>
             <div class="flex items-center justify-between gap-4 sm:gap-6">
               <div>
-                <p class="text-[13px] font-semibold text-ink">减少动态效果</p>
+                <p class="text-ui-13 font-semibold text-ink">减少动态效果</p>
                 <span
-                  class="mt-1 block max-w-[470px] text-[11.5px] leading-5 text-faint"
+                  class="mt-1 block max-w-[470px] text-ui-11.5 leading-5 text-faint"
                   >关闭页面过渡、图表生长和悬停位移等动画。</span
                 >
               </div>

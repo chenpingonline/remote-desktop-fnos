@@ -145,6 +145,10 @@ func (a *App) sessionAPI(w http.ResponseWriter, r *http.Request, u User, id stri
 	s := &Session{CertificateFingerprint: fingerprint, Origin: origin, ID: randomID(), Owner: u.UID, ConnectionID: c.ID, Config: c, Wallpaper: in.Wallpaper, RenderMode: in.RenderMode, Display: in.Display, Timezone: in.Timezone, State: "CREATED", CreatedAt: time.Now().UTC()}
 	s.ExpiresAt = s.CreatedAt.Add(90 * time.Second)
 	if in.Ref != "" {
+		if c.passwordlessVNC() {
+			fail(w, 400, "INVALID_CREDENTIAL", "无密码连接无需提供凭据")
+			return
+		}
 		key := sha256.Sum256([]byte(in.Ref))
 		e, ok := a.ephemerals[key]
 		if !ok || e.Owner != u.UID || e.ConnectionID != c.ID {
@@ -167,7 +171,7 @@ func (a *App) sessionAPI(w http.ResponseWriter, r *http.Request, u User, id stri
 			return
 		}
 		s.Login = login
-	} else {
+	} else if !c.passwordlessVNC() {
 		fail(w, 400, "CREDENTIAL_REQUIRED", "请先输入本次连接凭据")
 		return
 	}
@@ -381,7 +385,7 @@ func (a *App) tunnel(w http.ResponseWriter, r *http.Request, u User) {
 				a.mu.Unlock()
 			}
 			if parts[0] == "error" {
-				reason, status := remoteFailure(parts)
+				reason, status := remoteFailure(s.Config.Protocol, parts)
 				log.Printf("remote-desktop remote_failure session=%s reason=%s guac_status=%s", s.ID, reason, status)
 				writeWS("error", "远端连接失败，请查看会话详细状态", status)
 				errs <- reason

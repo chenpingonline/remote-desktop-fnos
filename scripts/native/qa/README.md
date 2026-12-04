@@ -14,4 +14,6 @@ mkdir -p build/rdp-nla-gfx-test
 docker run --rm --platform linux/amd64 --network none -e QA_SERVER=shadow -v "$PWD/build/rdp-nla-gfx-test:/qa" remote-desktop-shadow-qa
 ```
 
+Shadow 可加 `-e QA_EMPTY_PASSWORD=1` 验证具名账户使用空密码完成 NLA 登录并收到桌面画面。
+
 Shadow 默认验证 GFX；使用 `-e QA_DISABLE_GFX=1` 覆盖无损兼容路径。图像检查拒绝纯色/近黑初始化图块，要求真实明暗变化；NLA/GFX 场景还要求持续绘制至少 8 秒且连接期间没有原生断言。该回归不替代真实 Windows 或 fnOS 验收。生成的文件仅在 `build/`，QA 服务端和依赖不进入 FPK。

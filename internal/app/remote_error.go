@@ -4,7 +4,7 @@ import "strconv"
 
 // Only classify fixed messages emitted by the pinned Guacamole 1.6.0 engine.
 // Never persist or log arbitrary upstream text, which may contain private data.
-func remoteFailure(parts []string) (reason, status string) {
+func remoteFailure(protocol string, parts []string) (reason, status string) {
 	reason, status = "REMOTE_CONNECTION_FAILED", "256"
 	if len(parts) != 3 || parts[0] != "error" {
 		return
@@ -29,6 +29,11 @@ func remoteFailure(parts []string) (reason, status string) {
 			reason = "REMOTE_CREDENTIAL_EXPIRED"
 		}
 	case 519:
+		if protocol == "vnc" {
+			// guacd sends UPSTREAM_NOT_FOUND for a failed VNC handshake and
+			// keeps its detailed reason in the engine log.
+			return "VNC_CONNECTION_FAILED", status
+		}
 		switch parts[1] {
 		case "SSL/TLS connection failed (untrusted/self-signed certificate?)":
 			reason = "REMOTE_TLS_FAILED"

@@ -406,7 +406,7 @@ func (a *App) route(w http.ResponseWriter, r *http.Request, u User, p string) {
 		if e == nil {
 			c.Close()
 		}
-		respond(w, 200, map[string]any{"version": a.cfg.Version, "engineReachable": e == nil, "engineVerified": false, "rdp": "待实机验证", "vnc": "待实机验证（VNC 密码模式）", "clipboard": "显式文本面板；兼容性待验证", "fileTransfer": false, "audio": false, "perUserLimit": a.limits.PerUser, "totalLimit": a.limits.Total, "idleTimeoutMinutes": a.limits.IdleMinutes, "maxDurationHours": a.limits.MaxHours})
+		respond(w, 200, map[string]any{"version": a.cfg.Version, "engineReachable": e == nil, "engineVerified": false, "rdp": "待实机验证", "vnc": "待实机验证（密码或无密码）", "clipboard": "显式文本面板；兼容性待验证", "fileTransfer": false, "audio": false, "perUserLimit": a.limits.PerUser, "totalLimit": a.limits.Total, "idleTimeoutMinutes": a.limits.IdleMinutes, "maxDurationHours": a.limits.MaxHours})
 		return
 	}
 	if p == "/wake-history" && method == "GET" {
@@ -461,6 +461,18 @@ func (a *App) route(w http.ResponseWriter, r *http.Request, u User, p string) {
 		var c Connection
 		if a.get("connections", in.ConnectionID, u.UID, &c) != nil {
 			fail(w, 404, "NOT_FOUND", "连接不存在")
+			return
+		}
+		if c.passwordlessVNC() {
+			fail(w, 400, "INVALID_CREDENTIAL", "无密码连接无需提供凭据")
+			return
+		}
+		if c.Protocol == "rdp" && strings.TrimSpace(in.Username) == "" {
+			fail(w, 400, "CREDENTIAL_REQUIRED", "请输入 RDP 用户名")
+			return
+		}
+		if c.Protocol == "vnc" && in.Password == "" {
+			fail(w, 400, "CREDENTIAL_REQUIRED", "请输入 VNC 密码")
 			return
 		}
 		count := 0
@@ -623,7 +635,7 @@ func (a *App) writeObject(w http.ResponseWriter, r *http.Request, u User, kind, 
 		c := input.Connection
 		if input.Credential != nil {
 			login := input.Credential
-			if c.CredentialID != "" || login.Password == "" || len(login.Password) > 16384 || len(login.Username) > 512 || len(login.Domain) > 512 || (c.Protocol == "rdp" && strings.TrimSpace(login.Username) == "") || (c.Protocol == "vnc" && (login.Username != "" || login.Domain != "")) {
+			if c.CredentialID != "" || len(login.Password) > 16384 || len(login.Username) > 512 || len(login.Domain) > 512 || (c.Protocol == "rdp" && strings.TrimSpace(login.Username) == "") || (c.Protocol == "vnc" && (login.Password == "" || login.Username != "" || login.Domain != "")) {
 				fail(w, 400, "INVALID_CREDENTIAL", "请填写有效的登录凭据；VNC 模式仅填写密码")
 				return
 			}
@@ -673,8 +685,12 @@ func (a *App) writeObject(w http.ResponseWriter, r *http.Request, u User, kind, 
 		if c.Settings.AuthMode == "" {
 			c.Settings.AuthMode = "password"
 		}
-		if c.Settings.Security != "nla" || c.Settings.CertificatePolicy != "verify" || (c.Settings.Clipboard != "text" && c.Settings.Clipboard != "disabled") || c.Settings.AuthMode != "password" {
-			fail(w, 400, "INVALID_SETTINGS", "仅开放 NLA、正常证书校验和 VNC 密码模式")
+		if c.Settings.Security != "nla" || c.Settings.CertificatePolicy != "verify" || (c.Settings.Clipboard != "text" && c.Settings.Clipboard != "disabled") || (c.Settings.AuthMode != "password" && !c.passwordlessVNC()) {
+			fail(w, 400, "INVALID_SETTINGS", "连接安全设置或认证方式无效")
+			return
+		}
+		if c.passwordlessVNC() && (c.CredentialID != "" || input.Credential != nil) {
+			fail(w, 400, "INVALID_CREDENTIAL", "无密码连接无需提供凭据")
 			return
 		}
 		for k, ref := range map[string]string{"groups": c.GroupID, "credentials": c.CredentialID} {
@@ -732,8 +748,8 @@ func (a *App) writeObject(w http.ResponseWriter, r *http.Request, u User, kind, 
 			return
 		}
 		version = c.Version
-		if c.Name == "" || len(c.Name) > 120 || (create && c.Password == "") || (c.Type != "rdp" && c.Type != "vnc") {
-			fail(w, 400, "INVALID_CREDENTIAL", "请填写名称、协议和密码")
+		if c.Name == "" || len(c.Name) > 120 || (c.Type != "rdp" && c.Type != "vnc") {
+			fail(w, 400, "INVALID_CREDENTIAL", "请填写有效的凭据名称和协议")
 			return
 		}
 		if !create {
@@ -755,7 +771,7 @@ func (a *App) writeObject(w http.ResponseWriter, r *http.Request, u User, kind, 
 				c.Password = login.Password
 			}
 		}
-		if len(c.Username) > 512 || len(c.Domain) > 512 || len(c.Password) > 16384 || (c.Type == "rdp" && strings.TrimSpace(c.Username) == "") || (c.Type == "vnc" && (c.Username != "" || c.Domain != "")) {
+		if len(c.Username) > 512 || len(c.Domain) > 512 || len(c.Password) > 16384 || (c.Type == "rdp" && strings.TrimSpace(c.Username) == "") || (c.Type == "vnc" && (c.Password == "" || c.Username != "" || c.Domain != "")) {
 			fail(w, 400, "INVALID_CREDENTIAL", "请填写有效的登录凭据；VNC 模式仅填写密码")
 			return
 		}

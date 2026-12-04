@@ -34,8 +34,8 @@ const emit = defineEmits<{
       >
         <GroupIcon :icon="group.icon" :color="group.color" :size="32" />
         <div class="flex min-w-0 flex-1 flex-col gap-px">
-          <p class="truncate text-[12.5px] font-semibold text-ink">{{ group.name }}</p>
-          <p class="truncate text-[10.5px] text-faint">{{ group.description || '暂无描述' }} · {{ groupConnectionCount(group.id) }} 台设备</p>
+          <p class="truncate text-ui-12.5 font-semibold text-ink">{{ group.name }}</p>
+          <p class="truncate text-ui-10.5 text-faint">{{ group.description || '暂无描述' }} · {{ groupConnectionCount(group.id) }} 台设备</p>
         </div>
         <span class="hidden h-1 w-[54px] flex-none overflow-hidden rounded-sm bg-inset sm:block">
           <span class="block h-full rounded-sm opacity-75" :style="{ width: `${Math.max(10, Math.min(100, groupConnectionCount(group.id) * 18))}%`, background: group.color }"></span>
@@ -55,8 +55,8 @@ const emit = defineEmits<{
     </div>
     <div v-else class="flex flex-col items-center gap-2 px-4 py-10 text-center">
       <span class="grid h-11 w-11 place-items-center rounded-xl border border-line bg-soft text-faint"><FolderClosed :size="22" /></span>
-      <p class="text-[12.5px] font-semibold text-ink">还没有分组</p>
-      <span class="text-[10.5px] text-faint">创建第一个分组，把设备按团队或环境整理起来。</span>
+      <p class="text-ui-12.5 font-semibold text-ink">还没有分组</p>
+      <span class="text-ui-10.5 text-faint">创建第一个分组，把设备按团队或环境整理起来。</span>
     </div>
 
     <template #footer>

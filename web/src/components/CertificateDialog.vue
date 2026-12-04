@@ -114,16 +114,16 @@ onBeforeUnmount(()=>{alive=false;dialog.value?.close();});
 .certificate-target{display:flex;align-items:center;gap:12px;min-width:0;}
 .certificate-target>svg{flex-shrink:0;color:var(--blue);}
 .certificate-target>div{min-width:0;flex:1;overflow-wrap:anywhere;}
-.certificate-target strong{font-size:14px;}
-.certificate-target p{font-size:12px;}
-.certificate-badge{font-size:12px;color:var(--muted);white-space:nowrap;}
-.certificate-hint,.certificate-warning{padding:12px;border-radius:7px;background:var(--surface);font-size:12px;line-height:1.7;}
+.certificate-target strong{font-size:calc(14px * var(--ui-font-scale, 1));}
+.certificate-target p{font-size:calc(12px * var(--ui-font-scale, 1));}
+.certificate-badge{font-size:calc(12px * var(--ui-font-scale, 1));color:var(--muted);white-space:nowrap;}
+.certificate-hint,.certificate-warning{padding:12px;border-radius:7px;background:var(--surface);font-size:calc(12px * var(--ui-font-scale, 1));line-height:1.7;}
 .certificate-warning{color:var(--danger);border:1px solid var(--line);}
-.certificate-details{display:grid;grid-template-columns:105px minmax(0,1fr);gap:12px 16px;margin:0;font-size:12px;line-height:1.6;}
+.certificate-details{display:grid;grid-template-columns:105px minmax(0,1fr);gap:12px 16px;margin:0;font-size:calc(12px * var(--ui-font-scale, 1));line-height:1.6;}
 .certificate-details dt{color:var(--muted);}
 .certificate-details dd{margin:0;overflow-wrap:anywhere;user-select:text;}
 .certificate-fingerprint{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;}
-.certificate-notice{color:var(--green);font-size:12px;}
+.certificate-notice{color:var(--green);font-size:calc(12px * var(--ui-font-scale, 1));}
 .certificate-actions{flex-wrap:wrap;}
 @media(max-width:600px){.certificate-details{grid-template-columns:1fr;gap:4px;}.certificate-details dd{margin-bottom:8px;}.certificate-badge{white-space:normal;max-width:86px;text-align:right;}.certificate-actions{gap:6px;}.certificate-actions .spacer{display:none;}.certificate-actions>button:last-child{margin-left:auto;}}
 </style>

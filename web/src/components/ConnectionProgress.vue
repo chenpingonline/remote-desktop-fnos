@@ -3,7 +3,7 @@ import { computed } from "vue";
 import { Check, Monitor, X, Minus } from "lucide-vue-next";
 export interface ProgressState {
   token: number;
-  connection: { id: string; name: string; host: string; protocol: string };
+  connection: { id: string; name: string; host: string; protocol: string; settings?: { authMode?: string } };
   step: number;
   mode: "running" | "certificate" | "login" | "failed" | "ready" | "cancelled";
   error: string;
@@ -40,7 +40,9 @@ const steps = computed(() => [
     detail:
       props.progress.mode === "login"
         ? "等待输入账号密码"
-        : "保存的凭据或本次登录",
+        : props.progress.connection.settings?.authMode === "none"
+          ? "无密码（需服务端允许）"
+          : "保存的凭据或本次登录",
   },
   { label: "建立远程连接", detail: "创建会话并连接桌面通道" },
   { label: "等待远程画面", detail: "接收并渲染首帧画面" },

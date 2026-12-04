@@ -98,6 +98,50 @@ func TestVNCTargetIsAutomaticAcrossPlatforms(t *testing.T) {
 	}
 }
 
+func TestPasswordlessVNCSession(t *testing.T) {
+	a := testApp(t)
+	c := Connection{Name: "VNC desktop", Host: "localhost", Port: 5900, Protocol: "vnc", Settings: Settings{AuthMode: "none"}}
+	id := object(t, call(a, "alice", "POST", "/connections", c))["id"].(string)
+	request := sessionRequest{ConnectionID: id, Display: Display{800, 600, 96}}
+	created := object(t, call(a, "alice", "POST", "/sessions", request))
+	s := a.sessions[created["id"].(string)]
+	if !s.Config.passwordlessVNC() || s.Config.CredentialID != "" || s.Login != (Credential{}) {
+		t.Fatal("passwordless session must have no credentials")
+	}
+	credentials := map[string]string{"connectionId": id, "password": "one-time"}
+	if w := call(a, "alice", "POST", "/ephemeral-credentials", credentials); w.Code != 400 {
+		t.Fatal("passwordless connection accepted temporary credentials")
+	}
+	request.Ref = "unexpected"
+	if w := call(a, "alice", "POST", "/sessions", request); w.Code != 400 {
+		t.Fatal("passwordless session accepted a credential reference")
+	}
+	if w := call(a, "alice", "POST", "/connections", connectionInput{Connection: c, Credential: &inlineCredential{Password: "unused"}}); w.Code != 400 {
+		t.Fatal("passwordless connection accepted an inline credential")
+	}
+	c.CredentialID = object(t, call(a, "alice", "POST", "/credentials", map[string]string{"name": "saved", "type": "vnc", "password": "saved"}))["id"].(string)
+	if w := call(a, "alice", "POST", "/connections", c); w.Code != 400 {
+		t.Fatal("passwordless connection accepted a saved credential")
+	}
+	c.CredentialID = ""
+	c.Protocol = "rdp"
+	if w := call(a, "alice", "POST", "/connections", c); w.Code != 400 {
+		t.Fatal("RDP accepted VNC-only authentication mode")
+	}
+}
+
+func TestVNCMissingAuthModeStillRequiresPassword(t *testing.T) {
+	a := testApp(t)
+	c := Connection{Name: "VNC desktop", Host: "localhost", Port: 5900, Protocol: "vnc"}
+	id := object(t, call(a, "alice", "POST", "/connections", c))["id"].(string)
+	if w := call(a, "alice", "POST", "/sessions", sessionRequest{ConnectionID: id, Display: Display{800, 600, 96}}); w.Code != 400 {
+		t.Fatal("missing mode implicitly enabled passwordless login")
+	}
+	if w := call(a, "alice", "POST", "/ephemeral-credentials", map[string]string{"connectionId": id}); w.Code != 400 {
+		t.Fatal("password mode accepted an empty temporary password")
+	}
+}
+
 func TestNewConnectionClipboardDefaults(t *testing.T) {
 	a := testApp(t)
 	for _, tc := range []struct {

@@ -1,5 +1,10 @@
 import type { Settings } from '../types'
 
+export const uiFontLimits = {
+  size: { min: 10, max: 32 },
+  weight: { min: 100, max: 900 },
+}
+
 export const defaultSettings: Settings = {
   connectionSort: 'recent',
   language: 'zh-CN',
@@ -15,6 +20,8 @@ export const defaultSettings: Settings = {
   accent: 'sky',
   palette: 'native',
   density: 'compact',
+  uiFontSize: 14,
+  uiFontWeight: 450,
   reduceMotion: false,
   notifications: {
     connect: true,

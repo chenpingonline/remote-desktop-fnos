@@ -632,7 +632,7 @@
   border-bottom: 1px solid var(--line);
 }
 .native-desktop .dialog-heading h2 {
-  font-size: 17px;
+  font-size: calc(17px * var(--ui-font-scale, 1));
 }
 .native-desktop .dialog-heading button {
   border: 0;
@@ -1128,7 +1128,7 @@
 }
 .relay-remote{z-index:1500;}
 
-.native-desktop{--canvas:var(--surface);--frame:var(--bg);--line:var(--border);--muted:var(--text-2);--blue:var(--brand);--blue-soft:var(--surface-2);--green:var(--success);color:var(--text);font-size:14px;}
+.native-desktop{--canvas:var(--surface);--frame:var(--bg);--line:var(--border);--muted:var(--text-2);--blue:var(--brand);--blue-soft:var(--surface-2);--green:var(--success);color:var(--text);font-size:calc(14px * var(--ui-font-scale, 1));}
 
 /* Session surfaces share the management pages' theme and control scale. */
 .native-desktop {

@@ -175,34 +175,34 @@ function resetFilters() {
       <article class="flex min-h-[60px] items-center gap-2.5 rounded-[13px] border border-line bg-surface px-3 py-2.5 shadow-card">
         <span class="grid h-[30px] w-[30px] flex-none place-items-center rounded-[8px] border border-line bg-soft text-faint"><History :size="16" /></span>
         <div class="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span class="text-[10.5px] text-faint">全部会话</span>
-          <strong class="text-[18px] font-semibold leading-none tracking-[-0.04em] text-ink">{{ String(state.sessions.length).padStart(2, '0') }}<small class="ml-1 text-[10px] font-normal text-faint">次</small></strong>
+          <span class="text-ui-10.5 text-faint">全部会话</span>
+          <strong class="text-ui-18 font-semibold leading-none tracking-[-0.04em] text-ink">{{ String(state.sessions.length).padStart(2, '0') }}<small class="ml-1 text-ui-10 font-normal text-faint">次</small></strong>
         </div>
-        <span class="hidden self-start text-[10px] text-faint xl:block">本周 +{{ thisWeek }}</span>
+        <span class="hidden self-start text-ui-10 text-faint xl:block">本周 +{{ thisWeek }}</span>
       </article>
       <article class="flex min-h-[60px] items-center gap-2.5 rounded-[13px] border border-line bg-surface px-3 py-2.5 shadow-card">
         <span class="grid h-[30px] w-[30px] flex-none place-items-center rounded-[8px] border border-line bg-soft text-faint"><Timer :size="16" /></span>
         <div class="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span class="text-[10.5px] text-faint">累计连接时长</span>
-          <strong class="text-[18px] font-semibold leading-none tracking-[-0.04em] text-ink">{{ (stats.totalSeconds / 3600).toFixed(1) }}<small class="ml-1 text-[10px] font-normal text-faint">小时</small></strong>
+          <span class="text-ui-10.5 text-faint">累计连接时长</span>
+          <strong class="text-ui-18 font-semibold leading-none tracking-[-0.04em] text-ink">{{ (stats.totalSeconds / 3600).toFixed(1) }}<small class="ml-1 text-ui-10 font-normal text-faint">小时</small></strong>
         </div>
-        <span class="hidden self-start text-[10px] text-faint xl:block">{{ state.sessions.length }} 次会话</span>
+        <span class="hidden self-start text-ui-10 text-faint xl:block">{{ state.sessions.length }} 次会话</span>
       </article>
       <article class="flex min-h-[60px] items-center gap-2.5 rounded-[13px] border border-line bg-surface px-3 py-2.5 shadow-card">
         <span class="grid h-[30px] w-[30px] flex-none place-items-center rounded-[8px] border border-line bg-soft text-faint"><ShieldCheck :size="16" /></span>
         <div class="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span class="text-[10.5px] text-faint">正常结束比例</span>
-          <strong class="text-[18px] font-semibold leading-none tracking-[-0.04em] text-ink">{{ stats.successRate }}<small class="ml-1 text-[10px] font-normal text-faint">%</small></strong>
+          <span class="text-ui-10.5 text-faint">正常结束比例</span>
+          <strong class="text-ui-18 font-semibold leading-none tracking-[-0.04em] text-ink">{{ stats.successRate }}<small class="ml-1 text-ui-10 font-normal text-faint">%</small></strong>
         </div>
-        <span class="hidden self-start rounded bg-success-soft px-1.5 py-0.5 text-[10px] text-success xl:block">后端记录</span>
+        <span class="hidden self-start rounded bg-success-soft px-1.5 py-0.5 text-ui-10 text-success xl:block">后端记录</span>
       </article>
       <article class="flex min-h-[60px] items-center gap-2.5 rounded-[13px] border border-line bg-surface px-3 py-2.5 shadow-card">
         <span class="grid h-[30px] w-[30px] flex-none place-items-center rounded-[8px] border border-line bg-soft text-faint"><Activity :size="16" /></span>
         <div class="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span class="text-[10.5px] text-faint">平均会话时长</span>
-          <strong class="text-[18px] font-semibold leading-none tracking-[-0.04em] text-ink">{{ averageMinutes }}<small class="ml-1 text-[10px] font-normal text-faint">分钟</small></strong>
+          <span class="text-ui-10.5 text-faint">平均会话时长</span>
+          <strong class="text-ui-18 font-semibold leading-none tracking-[-0.04em] text-ink">{{ averageMinutes }}<small class="ml-1 text-ui-10 font-normal text-faint">分钟</small></strong>
         </div>
-        <span class="hidden self-start text-[10px] text-faint xl:block">{{ activeCount }} 个进行中</span>
+        <span class="hidden self-start text-ui-10 text-faint xl:block">{{ activeCount }} 个进行中</span>
       </article>
     </section>
 
@@ -210,7 +210,7 @@ function resetFilters() {
       <div class="flex flex-col gap-2 border-b border-line p-3 xl:flex-row xl:items-center xl:justify-between">
         <div class="flex items-center gap-2">
           <History :size="16" class="text-faint" />
-          <h2 class="text-[13.5px] font-bold text-ink">全部会话</h2>
+          <h2 class="text-ui-13.5 font-bold text-ink">全部会话</h2>
           <span class="count-chip">{{ filteredSessions.length }}</span>
         </div>
         <div class="flex flex-wrap items-center gap-2">
@@ -235,28 +235,28 @@ function resetFilters() {
             <div class="flex items-center gap-2.5">
               <DeviceIcon :os="connectionById(row.connectionId)?.os || (row.protocol === 'RDP' ? 'Windows' : 'Linux')" :size="30" />
               <div class="flex min-w-0 flex-col gap-px">
-                <span class="truncate text-[12px] font-semibold text-ink">{{ row.connectionName }}</span>
-                <span class="truncate font-mono text-[10.5px] text-faint">{{ row.host }}</span>
+                <span class="truncate text-ui-12 font-semibold text-ink">{{ row.connectionName }}</span>
+                <span class="truncate font-mono text-ui-10.5 text-faint">{{ row.host }}</span>
               </div>
             </div>
           </template>
         </el-table-column>
         <el-table-column label="协议" :width="columnWidths[1]">
           <template #default="{ row }: { row: Session }">
-            <span class="inline-flex h-[21px] items-center rounded-[5px] border border-line px-1.5 font-mono text-[10px] font-bold text-faint">{{ row.protocol }}</span>
+            <span class="inline-flex h-[21px] items-center rounded-[5px] border border-line px-1.5 font-mono text-ui-10 font-bold text-faint">{{ row.protocol }}</span>
           </template>
         </el-table-column>
         <el-table-column label="开始时间" :width="columnWidths[2]">
           <template #default="{ row }: { row: Session }">
             <div class="flex flex-col gap-px">
-              <span class="whitespace-nowrap text-[11px] text-muted">{{ formatDateTime(row.startedAt) }}</span>
-              <small class="text-[10.5px] text-faint">{{ timeAgo(row.startedAt) }}</small>
+              <span class="whitespace-nowrap text-ui-11 text-muted">{{ formatDateTime(row.startedAt) }}</span>
+              <small class="text-ui-10.5 text-faint">{{ timeAgo(row.startedAt) }}</small>
             </div>
           </template>
         </el-table-column>
         <el-table-column label="会话时长" :width="columnWidths[3]">
           <template #default="{ row }: { row: Session }">
-            <span class="whitespace-nowrap text-[11px] text-muted">{{ row.status === 'active' ? '进行中' : formatDuration(row.duration) }}</span>
+            <span class="whitespace-nowrap text-ui-11 text-muted">{{ row.status === 'active' ? '进行中' : formatDuration(row.duration) }}</span>
           </template>
         </el-table-column>
         <el-table-column label="状态" :width="columnWidths[4]">
@@ -267,7 +267,7 @@ function resetFilters() {
         <el-table-column label="会话状态" :width="columnWidths[5]">
           <template #default="{ row }: { row: Session }">
             <span
-              class="block truncate text-[11px] text-faint"
+              class="block truncate text-ui-11 text-faint"
               :title="sessionQualityDetail(row.quality)"
               >{{ sessionQualityLabel(row.quality) }}</span
             >
@@ -302,14 +302,14 @@ function resetFilters() {
           <DeviceIcon :os="connectionById(session.connectionId)?.os || (session.protocol === 'RDP' ? 'Windows' : 'Linux')" :size="38" />
           <span class="flex min-w-0 flex-1 flex-col gap-1.5">
             <span class="flex items-center justify-between gap-2">
-              <span class="truncate text-[12px] font-semibold text-ink">{{ session.connectionName }}</span>
+              <span class="truncate text-ui-12 font-semibold text-ink">{{ session.connectionName }}</span>
               <el-tag :type="statusTagType(session.status)" size="small" effect="light" round>{{ statusLabel(session.status) }}</el-tag>
             </span>
-            <span class="truncate font-mono text-[10px] text-faint">{{ session.host }}</span>
-            <span class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-muted">
+            <span class="truncate font-mono text-ui-10 text-faint">{{ session.host }}</span>
+            <span class="flex flex-wrap items-center gap-x-3 gap-y-1 text-ui-10 text-muted">
               <span class="flex items-center gap-1"><Clock3 :size="11" />{{ formatDateTime(session.startedAt) }}</span>
               <span class="flex items-center gap-1"><Timer :size="11" />{{ session.status === 'active' ? '进行中' : formatDuration(session.duration) }}</span>
-              <span class="rounded border border-line px-1.5 font-mono text-[9px] font-bold text-faint">{{ session.protocol }}</span>
+              <span class="rounded border border-line px-1.5 font-mono text-ui-9 font-bold text-faint">{{ session.protocol }}</span>
             </span>
           </span>
           <ArrowUpRight :size="16" class="mt-1 flex-none text-faint" />
@@ -319,7 +319,7 @@ function resetFilters() {
         </el-empty>
       </div>
 
-      <footer class="flex min-h-[34px] flex-wrap items-center gap-2 border-t border-line bg-soft px-3 text-[10.5px] text-faint">
+      <footer class="flex min-h-[34px] flex-wrap items-center gap-2 border-t border-line bg-soft px-3 text-ui-10.5 text-faint">
         <span>显示 {{ filteredSessions.length }} 条记录</span>
         <span class="h-0.5 w-0.5 rounded-full bg-line-strong"></span>
         <span>会话记录默认保留 90 天</span>

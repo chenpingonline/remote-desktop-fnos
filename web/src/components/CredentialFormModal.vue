@@ -81,7 +81,7 @@ function validate() {
   if (!form.name.trim()) errors.name = "请填写凭据名称";
   if (form.protocol === "rdp" && !form.username.trim())
     errors.username = "请填写用户名";
-  if (!props.credential && !form.secret) errors.secret = "请填写登录密码";
+  if (form.protocol === "vnc" && !props.credential && !form.secret) errors.secret = "请填写登录密码";
   return !Object.keys(errors).length;
 }
 
@@ -165,7 +165,7 @@ async function submit() {
         />
       </el-form-item>
 
-      <el-form-item label="密码" :error="errors.secret">
+      <el-form-item :label="form.protocol === 'rdp' && !credential ? '密码（可选）' : '密码'" :error="errors.secret">
         <el-input
           v-model="form.secret"
           type="password"
@@ -176,7 +176,7 @@ async function submit() {
         />
         <div
           v-if="form.type === 'password' && form.secret"
-          class="mt-1.5 flex items-center gap-2 text-[10px] text-faint"
+          class="mt-1.5 flex items-center gap-2 text-ui-10 text-faint"
         >
           <div class="flex w-[95px] gap-[3px]">
             <span
@@ -203,8 +203,8 @@ async function submit() {
       >
         <LockKeyhole :size="14" class="mt-0.5 flex-none text-success" />
         <div>
-          <p class="text-[10.5px] font-semibold text-muted">加密保存到 NAS</p>
-          <span class="mt-0.5 block text-[10.5px] leading-5"
+          <p class="text-ui-10.5 font-semibold text-muted">加密保存到 NAS</p>
+          <span class="mt-0.5 block text-ui-10.5 leading-5"
             >用户名和域可查看及修改。密码加密保存在 NAS，不回显；编辑时留空保留原密码，填写新密码则替换。</span
           >
         </div>

@@ -79,8 +79,8 @@ function copyId() {
   <el-drawer v-model="visible" size="min(420px, 100vw)" class="session-drawer max-w-full" append-to-body>
     <template #header>
       <div>
-        <p class="mb-0.5 text-[10px] font-bold uppercase tracking-[0.14em] text-faint">Session detail</p>
-        <h2 class="text-[17px] font-bold tracking-[-0.03em] text-ink">会话详情</h2>
+        <p class="mb-0.5 text-ui-10 font-bold uppercase tracking-[0.14em] text-faint">Session detail</p>
+        <h2 class="text-ui-17 font-bold tracking-[-0.03em] text-ink">会话详情</h2>
       </div>
     </template>
 
@@ -89,14 +89,14 @@ function copyId() {
         <div class="flex items-start gap-2.5">
           <DeviceIcon :os="deviceOs" :size="40" />
           <div class="min-w-0 flex-1 pt-0.5">
-            <h3 class="truncate text-[14px] font-bold text-ink">{{ session.connectionName }}</h3>
-            <p class="mt-0.5 truncate font-mono text-[10.5px] text-faint">{{ session.host }}</p>
+            <h3 class="truncate text-ui-14 font-bold text-ink">{{ session.connectionName }}</h3>
+            <p class="mt-0.5 truncate font-mono text-ui-10.5 text-faint">{{ session.host }}</p>
           </div>
-          <span class="inline-flex items-center gap-1.5 rounded-md bg-surface px-2 py-1 text-[10px] font-semibold" :class="statusTone">
+          <span class="inline-flex items-center gap-1.5 rounded-md bg-surface px-2 py-1 text-ui-10 font-semibold" :class="statusTone">
             <span class="h-1 w-1 rounded-full" :class="statusDot"></span>{{ statusLabel }}
           </span>
         </div>
-        <div class="mt-2.5 flex flex-wrap items-center gap-3 border-t border-line pt-2 text-[10px] text-faint">
+        <div class="mt-2.5 flex flex-wrap items-center gap-3 border-t border-line pt-2 text-ui-10 text-faint">
           <span class="flex items-center gap-1"><LockKeyhole :size="11" /> NAS 会话记录</span>
           <span class="flex items-center gap-1" :title="sessionQualityDetail(session.quality)"><Monitor :size="11" /> {{ sessionQualityLabel(session.quality) }}</span>
           <span>{{ timeAgo(session.startedAt) }}</span>
@@ -105,27 +105,27 @@ function copyId() {
 
       <div class="mt-3 grid grid-cols-2 gap-px overflow-hidden rounded-[12px] border border-line bg-line">
         <div class="flex flex-col gap-1 bg-surface px-3 py-2.5">
-          <span class="flex items-center gap-1.5 text-[10px] text-faint"><CalendarDays :size="12" />开始时间</span>
-          <strong class="text-[11px] font-semibold text-ink">{{ formatDateTime(session.startedAt) }}</strong>
+          <span class="flex items-center gap-1.5 text-ui-10 text-faint"><CalendarDays :size="12" />开始时间</span>
+          <strong class="text-ui-11 font-semibold text-ink">{{ formatDateTime(session.startedAt) }}</strong>
         </div>
         <div class="flex flex-col gap-1 bg-surface px-3 py-2.5">
-          <span class="flex items-center gap-1.5 text-[10px] text-faint"><Clock3 :size="12" />结束时间</span>
-          <strong class="text-[11px] font-semibold text-ink">{{ session.status === 'active' ? '进行中' : formatDateTime(endedAt) }}</strong>
+          <span class="flex items-center gap-1.5 text-ui-10 text-faint"><Clock3 :size="12" />结束时间</span>
+          <strong class="text-ui-11 font-semibold text-ink">{{ session.status === 'active' ? '进行中' : formatDateTime(endedAt) }}</strong>
         </div>
         <div class="flex flex-col gap-1 bg-surface px-3 py-2.5">
-          <span class="flex items-center gap-1.5 text-[10px] text-faint"><Timer :size="12" />会话时长</span>
-          <strong class="text-[11px] font-semibold text-ink">{{ formatDuration(session.duration) }}</strong>
+          <span class="flex items-center gap-1.5 text-ui-10 text-faint"><Timer :size="12" />会话时长</span>
+          <strong class="text-ui-11 font-semibold text-ink">{{ formatDuration(session.duration) }}</strong>
         </div>
         <div class="flex flex-col gap-1 bg-surface px-3 py-2.5">
-          <span class="flex items-center gap-1.5 text-[10px] text-faint"><Zap :size="12" />连接协议</span>
-          <strong class="text-[11px] font-semibold text-ink">{{ session.protocol }}</strong>
+          <span class="flex items-center gap-1.5 text-ui-10 text-faint"><Zap :size="12" />连接协议</span>
+          <strong class="text-ui-11 font-semibold text-ink">{{ session.protocol }}</strong>
         </div>
       </div>
 
       <section class="mt-4">
         <div class="mb-2 flex items-baseline justify-between">
-          <h4 class="text-[11.5px] font-bold text-ink">会话时间线</h4>
-          <span class="text-[9px] font-bold tracking-[0.13em] text-faint">SESSION TIMELINE</span>
+          <h4 class="text-ui-11.5 font-bold text-ink">会话时间线</h4>
+          <span class="text-ui-9 font-bold tracking-[0.13em] text-faint">SESSION TIMELINE</span>
         </div>
         <div class="pl-1">
           <div v-for="(step, index) in [
@@ -140,8 +140,8 @@ function copyId() {
               <component :is="step.icon" :size="9" />
             </span>
             <div>
-              <p class="text-[10.5px] font-semibold text-muted">{{ step.title }}</p>
-              <span class="mt-0.5 block text-[10px] text-faint">{{ step.detail }}</span>
+              <p class="text-ui-10.5 font-semibold text-muted">{{ step.title }}</p>
+              <span class="mt-0.5 block text-ui-10 text-faint">{{ step.detail }}</span>
             </div>
           </div>
         </div>
@@ -149,22 +149,22 @@ function copyId() {
 
       <section class="mt-4">
         <div class="mb-2 flex items-baseline justify-between">
-          <h4 class="text-[11.5px] font-bold text-ink">会话信息</h4>
-          <span class="text-[9px] font-bold tracking-[0.13em] text-faint">METADATA</span>
+          <h4 class="text-ui-11.5 font-bold text-ink">会话信息</h4>
+          <span class="text-ui-9 font-bold tracking-[0.13em] text-faint">METADATA</span>
         </div>
         <div class="border-t border-line">
           <div class="flex min-h-[32px] items-center gap-2.5 border-b border-line">
-            <span class="w-[75px] flex-none text-[10.5px] text-faint">会话 ID</span>
-            <code class="min-w-0 flex-1 truncate text-right font-mono text-[10.5px] text-muted">{{ session.id }}</code>
+            <span class="w-[75px] flex-none text-ui-10.5 text-faint">会话 ID</span>
+            <code class="min-w-0 flex-1 truncate text-right font-mono text-ui-10.5 text-muted">{{ session.id }}</code>
             <button type="button" class="grid h-[22px] w-[22px] place-items-center rounded-[5px] text-faint hover:bg-soft hover:text-ink" aria-label="复制会话 ID" @click="copyId"><Copy :size="12" /></button>
           </div>
-          <div class="flex min-h-[32px] items-center gap-2.5 border-b border-line"><span class="w-[75px] flex-none text-[10.5px] text-faint">操作者</span><strong class="flex-1 text-right text-[10.5px] font-medium text-muted">{{ session.user }}</strong></div>
-          <div class="flex min-h-[32px] items-center gap-2.5 border-b border-line"><span class="w-[75px] flex-none text-[10.5px] text-faint">远程地址</span><code class="min-w-0 flex-1 truncate text-right font-mono text-[10.5px] text-muted">{{ session.host }}</code></div>
-          <div class="flex min-h-[32px] items-center gap-2.5 border-b border-line"><span class="w-[75px] flex-none text-[10.5px] text-faint">状态 / 结束原因</span><strong class="flex-1 truncate text-right text-[10.5px] font-medium text-muted" :title="sessionQualityDetail(session.quality)">{{ sessionQualityLabel(session.quality) }}</strong></div>
+          <div class="flex min-h-[32px] items-center gap-2.5 border-b border-line"><span class="w-[75px] flex-none text-ui-10.5 text-faint">操作者</span><strong class="flex-1 text-right text-ui-10.5 font-medium text-muted">{{ session.user }}</strong></div>
+          <div class="flex min-h-[32px] items-center gap-2.5 border-b border-line"><span class="w-[75px] flex-none text-ui-10.5 text-faint">远程地址</span><code class="min-w-0 flex-1 truncate text-right font-mono text-ui-10.5 text-muted">{{ session.host }}</code></div>
+          <div class="flex min-h-[32px] items-center gap-2.5 border-b border-line"><span class="w-[75px] flex-none text-ui-10.5 text-faint">状态 / 结束原因</span><strong class="flex-1 truncate text-right text-ui-10.5 font-medium text-muted" :title="sessionQualityDetail(session.quality)">{{ sessionQualityLabel(session.quality) }}</strong></div>
         </div>
       </section>
 
-      <div class="mt-4 flex items-start gap-1.5 rounded-lg border border-line bg-soft px-2.5 py-2 text-[10px] leading-5 text-faint">
+      <div class="mt-4 flex items-start gap-1.5 rounded-lg border border-line bg-soft px-2.5 py-2 text-ui-10 leading-5 text-faint">
         <KeyRound :size="13" class="mt-0.5 flex-none" />
         此处仅展示后端记录的创建时间、状态和结束原因；不推断远端认证或加密算法。
       </div>

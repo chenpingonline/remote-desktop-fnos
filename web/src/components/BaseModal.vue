@@ -38,8 +38,8 @@ const width = computed(() => {
   >
     <template #header>
       <div class="min-w-0">
-        <h2 class="text-[17px] font-bold leading-tight tracking-[-0.03em] text-ink">{{ title }}</h2>
-        <p v-if="description" class="mt-0.5 max-w-[540px] text-[12px] leading-[1.55] text-muted">{{ description }}</p>
+        <h2 class="text-ui-17 font-bold leading-tight tracking-[-0.03em] text-ink">{{ title }}</h2>
+        <p v-if="description" class="mt-0.5 max-w-[540px] text-ui-12 leading-[1.55] text-muted">{{ description }}</p>
       </div>
     </template>
 

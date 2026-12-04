@@ -55,8 +55,8 @@ function handleCommand(command: string) {
         <component :is="typeMeta.icon" :size="18" :stroke-width="1.9" />
       </span>
       <div class="min-w-0 flex-1 pt-px">
-        <h3 class="truncate text-[13px] font-bold tracking-[-0.015em] text-ink">{{ credential.name }}</h3>
-        <span class="text-[10px] text-faint">{{ typeMeta.label }}</span>
+        <h3 class="truncate text-ui-13 font-bold tracking-[-0.015em] text-ink">{{ credential.name }}</h3>
+        <span class="text-ui-10 text-faint">{{ typeMeta.label }}</span>
       </div>
       <el-dropdown trigger="click" placement="bottom-end" @command="handleCommand">
         <button type="button" class="grid h-10 w-10 place-items-center rounded-md text-faint transition hover:bg-soft hover:text-ink sm:h-7 sm:w-7" aria-label="更多操作">
@@ -71,7 +71,7 @@ function handleCommand(command: string) {
       </el-dropdown>
     </div>
 
-    <div class="mt-2.5 flex items-center gap-1.5 text-[10.5px] text-faint">
+    <div class="mt-2.5 flex items-center gap-1.5 text-ui-10.5 text-faint">
       <span class="h-1 w-1 rounded-full" :style="{ background: group?.color || 'var(--border-strong)' }"></span>
       {{ group?.name || '未分组' }}
       <span class="h-0.5 w-0.5 rounded-full bg-line-strong"></span>
@@ -80,8 +80,8 @@ function handleCommand(command: string) {
     </div>
 
     <footer class="mt-auto flex items-center justify-between gap-2.5 border-t border-line pt-2.5">
-      <span class="flex items-center gap-1 text-[10px] text-faint"><Link2 :size="12" />{{ connectionCount ? `关联 ${connectionCount} 个连接` : '暂未关联连接' }}</span>
-      <span class="flex items-center gap-1 text-[10px] text-faint"><Clock3 :size="12" />{{ credential.lastUsed ? timeAgo(credential.lastUsed) : `更新于 ${timeAgo(credential.createdAt)}` }}</span>
+      <span class="flex items-center gap-1 text-ui-10 text-faint"><Link2 :size="12" />{{ connectionCount ? `关联 ${connectionCount} 个连接` : '暂未关联连接' }}</span>
+      <span class="flex items-center gap-1 text-ui-10 text-faint"><Clock3 :size="12" />{{ credential.lastUsed ? timeAgo(credential.lastUsed) : `更新于 ${timeAgo(credential.createdAt)}` }}</span>
     </footer>
   </article>
 </template>

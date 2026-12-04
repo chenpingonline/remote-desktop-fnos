@@ -18,7 +18,7 @@ const emit = defineEmits<{ close: [] }>();
   >
     <el-tabs v-model="system" class="preparation-tabs" aria-label="被连接电脑的系统">
       <el-tab-pane label="Windows" name="windows">
-        <div v-if="system === 'windows'" role="region" aria-label="Windows 连接准备说明" tabindex="0" class="preparation-guide space-y-5 text-[13px] leading-6 text-muted">
+        <div v-if="system === 'windows'" role="region" aria-label="Windows 连接准备说明" tabindex="0" class="preparation-guide space-y-5 text-ui-13 leading-6 text-muted">
           <section aria-labelledby="prepare-windows-rdp">
             <h3 id="prepare-windows-rdp" class="mb-2 text-sm font-bold text-ink">开启 RDP 远程桌面</h3>
             <ol class="list-decimal space-y-2 pl-5">
@@ -58,7 +58,7 @@ const emit = defineEmits<{ close: [] }>();
         </div>
       </el-tab-pane>
       <el-tab-pane label="Mac" name="mac">
-        <div v-if="system === 'mac'" role="region" aria-label="Mac 连接准备说明" tabindex="0" class="preparation-guide space-y-5 text-[13px] leading-6 text-muted">
+        <div v-if="system === 'mac'" role="region" aria-label="Mac 连接准备说明" tabindex="0" class="preparation-guide space-y-5 text-ui-13 leading-6 text-muted">
       <section aria-labelledby="prepare-mac-vnc">
         <h3 id="prepare-mac-vnc" class="mb-2 text-sm font-bold text-ink">Mac：开启 VNC 屏幕共享</h3>
         <ol class="list-decimal space-y-2 pl-5">
@@ -111,6 +111,6 @@ const emit = defineEmits<{ close: [] }>();
   border-radius: 4px;
   background: var(--surface-2);
   padding: 1px 4px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
 }
 </style>

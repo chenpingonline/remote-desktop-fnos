@@ -87,6 +87,8 @@ const loginOpen = ref(false),
     flow: Flow;
   } | null>(null);
 const login = reactive({ username: "", password: "", domain: "", remember: false });
+const canSubmitLogin = computed(() => pending.value?.connection.protocol === "rdp"
+  ? Boolean(login.username.trim()) : Boolean(login.password));
 let alive = true,
   generation = 0;
 function valid(flow: Flow) {
@@ -176,7 +178,7 @@ async function authorized(
   flow.step = 1;
   flow.mode = "running";
   pending.value = { connection: c, check, expiresAt, flow };
-  if (!c.credentialId) {
+  if (!c.credentialId && !(c.protocol === "vnc" && c.settings?.authMode === "none")) {
     const loginOnce = takePendingLogin(c.id, c.version);
     if (loginOnce) {
       const { ref } = await api("/ephemeral-credentials", "POST", {
@@ -276,7 +278,7 @@ async function certificateReady(check: string) {
   }
 }
 async function temporaryConnect() {
-  if (busy.value || !pending.value) return;
+  if (busy.value || !pending.value || !canSubmitLogin.value) return;
   const context = pending.value;
   if (!valid(context.flow)) return;
   if (
@@ -295,7 +297,7 @@ async function temporaryConnect() {
   try {
     const c = context.connection;
     const credential = {
-      username: c.protocol === "rdp" ? login.username : "",
+      username: c.protocol === "rdp" ? login.username.trim() : "",
       password: login.password,
       domain: c.protocol === "rdp" ? login.domain : "",
     };
@@ -616,7 +618,7 @@ onBeforeUnmount(() => {
             autocomplete="off"
             aria-label="远程用户名"
         /></el-form-item>
-        <el-form-item label="密码"
+        <el-form-item :label="pending?.connection.protocol === 'rdp' ? '密码（可选）' : '密码'"
           ><el-input
             v-model="login.password"
             type="password"
@@ -645,7 +647,7 @@ onBeforeUnmount(() => {
         ><el-button
           type="primary"
           :loading="busy"
-          :disabled="!login.password"
+          :disabled="!canSubmitLogin"
           @click="temporaryConnect"
           >连接</el-button
         ></template

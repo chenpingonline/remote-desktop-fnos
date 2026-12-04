@@ -38,6 +38,11 @@ type Connection struct {
 	WOL          wol.Config `json:"wol"`
 	Version      int        `json:"version"`
 }
+
+func (c Connection) passwordlessVNC() bool {
+	return c.Protocol == "vnc" && c.Settings.AuthMode == "none"
+}
+
 type Credential struct {
 	ID        string    `json:"id"`
 	Name      string    `json:"name"`

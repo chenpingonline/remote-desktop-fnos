@@ -121,7 +121,7 @@ func TestVersionsAndRevocation(t *testing.T) {
 func TestEphemeralSingleClaimAndQuota(t *testing.T) {
 	a := testApp(t)
 	id := fixture(t, a)
-	ref := object(t, call(a, "alice", "POST", "/ephemeral-credentials", map[string]any{"connectionId": id, "password": "one-time"}))["ref"]
+	ref := object(t, call(a, "alice", "POST", "/ephemeral-credentials", map[string]any{"connectionId": id, "username": "alice", "password": ""}))["ref"]
 	tokens := make([]string, 10)
 	for i := range tokens {
 		tokens[i] = certificateToken(t, a, id, "alice")

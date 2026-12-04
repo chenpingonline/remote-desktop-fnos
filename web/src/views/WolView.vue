@@ -120,7 +120,7 @@ watch(
       <el-input v-model="search" clearable placeholder="搜索名称、MAC 或关联设备" aria-label="搜索唤醒项" class="min-w-[140px] flex-1">
         <template #prefix><Search :size="14" class="text-faint" /></template>
       </el-input>
-      <span class="hidden items-center gap-1 whitespace-nowrap text-[10px] text-faint sm:flex"><Zap :size="12" />魔术包 · UDP 9</span>
+      <span class="hidden items-center gap-1 whitespace-nowrap text-ui-10 text-faint sm:flex"><Zap :size="12" />魔术包 · UDP 9</span>
       <el-button type="primary" class="!h-10 flex-none sm:!h-[30px]" @click="openCreate"><Plus :size="14" class="mr-1" />新建唤醒</el-button>
     </div>
 
@@ -133,8 +133,8 @@ watch(
         <div class="flex items-start gap-2.5">
           <span class="grid h-[38px] w-[38px] flex-none place-items-center rounded-xl border border-line bg-soft text-ink"><Power :size="18" /></span>
           <div class="flex min-w-0 flex-1 flex-col gap-0.5 pt-0.5">
-            <h3 class="truncate text-[13px] font-bold tracking-[-0.015em] text-ink">{{ entry.name }}</h3>
-            <button type="button" class="flex max-w-full items-center gap-1 text-left font-mono text-[10.5px] text-faint hover:text-muted" title="复制 MAC 地址" @click="copyMac(entry)">
+            <h3 class="truncate text-ui-13 font-bold tracking-[-0.015em] text-ink">{{ entry.name }}</h3>
+            <button type="button" class="flex max-w-full items-center gap-1 text-left font-mono text-ui-10.5 text-faint hover:text-muted" title="复制 MAC 地址" @click="copyMac(entry)">
               <span class="truncate">{{ entry.mac }}</span>
               <Check v-if="copiedId === entry.id" :size="11" class="flex-none" />
               <Copy v-else :size="11" class="flex-none opacity-0 transition group-hover:opacity-100" />
@@ -153,7 +153,7 @@ watch(
           </el-dropdown>
         </div>
 
-        <div class="mt-2.5 flex flex-wrap items-center gap-1.5 text-[10.5px] text-faint">
+        <div class="mt-2.5 flex flex-wrap items-center gap-1.5 text-ui-10.5 text-faint">
           <span class="meta-pill">{{ entry.broadcast }}:{{ entry.port }}</span>
           <span v-if="connectionFor(entry)" class="inline-flex min-w-0 items-center gap-1.5">
             <span class="h-[6px] w-[6px] flex-none rounded-full" :class="statusDot(connectionFor(entry)!.status)"></span>
@@ -162,17 +162,17 @@ watch(
           <span v-else>未关联远程连接</span>
         </div>
 
-        <div class="mt-1.5 flex items-center gap-1 text-[10px] text-faint">
+        <div class="mt-1.5 flex items-center gap-1 text-ui-10 text-faint">
           <Clock3 :size="11" />
           {{ entry.lastWokenAt ? `上次发送唤醒包 ${timeAgo(entry.lastWokenAt)}` : '暂无唤醒包发送记录' }}
         </div>
 
         <footer class="mt-auto flex items-center justify-between gap-2 border-t border-line pt-2.5">
-          <span class="inline-flex h-[22px] items-center rounded-[5px] border border-line px-1.5 font-mono text-[9.5px] font-bold tracking-[0.04em] text-faint">WOL</span>
+          <span class="inline-flex h-[22px] items-center rounded-[5px] border border-line px-1.5 font-mono text-ui-9.5 font-bold tracking-[0.04em] text-faint">WOL</span>
           <div class="flex items-center gap-1.5">
             <button
               type="button"
-              class="inline-flex h-10 items-center gap-1 rounded-lg bg-soft px-2.5 text-[11px] font-semibold text-muted transition hover:bg-ink hover:text-canvas disabled:cursor-not-allowed disabled:opacity-40 sm:h-[27px]"
+              class="inline-flex h-10 items-center gap-1 rounded-lg bg-soft px-2.5 text-ui-11 font-semibold text-muted transition hover:bg-ink hover:text-canvas disabled:cursor-not-allowed disabled:opacity-40 sm:h-[27px]"
               :disabled="connectionFor(entry)?.status === 'online'"
               :aria-label="`通过网络唤醒 ${entry.name}`"
               :title="connectionFor(entry)?.status === 'online' ? '设备端口可达，无需再次唤醒' : '发送唤醒包，开机结果需另行确认'"
@@ -186,15 +186,15 @@ watch(
 
     <div v-else class="panel flex flex-col items-center gap-2 px-6 py-10 text-center">
       <span class="mb-1 grid h-12 w-12 place-items-center rounded-xl border border-line bg-soft text-faint"><Zap :size="22" /></span>
-      <h3 class="text-[14px] font-bold text-ink">{{ state.wol.length ? '没有匹配的唤醒项' : '还没有网络唤醒项' }}</h3>
-      <p class="mb-2 max-w-[360px] text-[11px] leading-5 text-faint">
+      <h3 class="text-ui-14 font-bold text-ink">{{ state.wol.length ? '没有匹配的唤醒项' : '还没有网络唤醒项' }}</h3>
+      <p class="mb-2 max-w-[360px] text-ui-11 leading-5 text-faint">
         {{ state.wol.length ? '试试其他关键词，或清除搜索后重试。' : '填写设备的 MAC 地址，就能在关机状态下通过魔术包远程开机；也可以在新建远程连接时勾选 WOL。' }}
       </p>
       <el-button v-if="state.wol.length" size="small" @click="search = ''">清除搜索</el-button>
       <el-button v-else type="primary" size="small" @click="openCreate"><Plus :size="13" class="mr-1" />新建唤醒项</el-button>
     </div>
 
-    <div class="mt-2.5 flex items-start gap-1.5 px-0.5 text-[10px] text-faint">
+    <div class="mt-2.5 flex items-start gap-1.5 px-0.5 text-ui-10 text-faint">
       <Zap :size="11" class="mt-0.5 flex-none" />
       魔术包需要目标设备在 BIOS / 网卡中启用 Wake-on-LAN，并通过同一局域网广播；由 NAS 发送唤醒请求，设备开机状态需另行确认。
     </div>

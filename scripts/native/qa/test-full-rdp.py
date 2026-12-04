@@ -8,6 +8,7 @@ for key,child in [('HOME','home'),('XDG_CONFIG_HOME','config'),('XDG_CACHE_HOME'
     p=root/child;p.mkdir(exist_ok=True);env[key]=str(p)
 processes=[];handles=[]
 username='rdpqa@QA.INVALID' if os.environ.get('QA_EMAIL_ACCOUNT')=='1' else 'rdpqa'
+password='' if os.environ.get('QA_EMPTY_PASSWORD')=='1' else 'synthetic-rdp-qa-only'
 blackhole=[]
 if os.environ.get('QA_BLACKHOLE_KDC')=='1':
     config=root/'krb5.conf'
@@ -34,6 +35,8 @@ try:
                     '-subj', '/CN=localhost', '-keyout', '/etc/xrdp/key.pem', '-out', '/etc/xrdp/cert.pem'],
                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     shadow=os.environ.get('QA_SERVER')=='shadow'
+    if not password and not shadow:
+        raise ValueError('Empty-password QA requires the NLA shadow server')
     if shadow:
         shadow_env=dict(env,LD_LIBRARY_PATH='/qa-shadow/lib',DISPLAY=':91')
         launch('xvfb',['Xvfb',':91','-screen','0','1024x768x24','-nolisten','tcp','-ac'],shadow_env)
@@ -46,7 +49,7 @@ try:
         import shutil
         shutil.copyfile('/etc/xrdp/cert.pem',cert_path/'shadow.crt')
         shutil.copyfile('/etc/xrdp/key.pem',cert_path/'shadow.key')
-        hashed=subprocess.check_output(['openssl','dgst','-md4','-provider','default','-provider','legacy'],input='synthetic-rdp-qa-only'.encode('utf-16le'),env=env).decode().split()[-1]
+        hashed=subprocess.check_output(['openssl','dgst','-md4','-provider','default','-provider','legacy'],input=password.encode('utf-16le'),env=env).decode().split()[-1]
         sam=root/'sam';sam.write_text(username+':::'+hashed+':\n');sam.chmod(0o600)
         launch('shadow',['/qa-shadow/bin/freerdp-shadow-cli','/port:3389','/bind-address:127.0.0.1','/sec:nla','/sam-file:'+str(sam),'/log-level:DEBUG'],shadow_env)
     else:
@@ -81,7 +84,7 @@ try:
             if f.read(1)==b';':return parts
     send('select','rdp');args=read();assert args[0]=='args'
     for ins in [('size','1024','768','96'),('audio',),('video',),('image','image/png','image/jpeg'),('timezone','UTC')]:send(*ins)
-    params={'hostname':'127.0.0.1','port':'3389','username':username,'password':'synthetic-rdp-qa-only','security':'tls','ignore-cert':'false','disable-audio':'true','cert-fingerprints':'sha256:'+fingerprint,'resize-method':'display-update'}
+    params={'hostname':'127.0.0.1','port':'3389','username':username,'password':password,'security':'tls','ignore-cert':'false','disable-audio':'true','cert-fingerprints':'sha256:'+fingerprint,'resize-method':'display-update'}
     if shadow:params['security']='nla'
     if os.environ.get('QA_DOMAIN'):params['domain']=os.environ['QA_DOMAIN']
     if os.environ.get('QA_DISABLE_GFX')=='1':params['disable-gfx']='true';params['force-lossless']='true'

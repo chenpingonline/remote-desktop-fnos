@@ -272,8 +272,8 @@ html[data-theme='dark'][data-palette='cool'],
     background: var(--bg);
     color: var(--text);
     font-family: var(--el-font-family);
-    font-size: 14px;
-    font-weight: 450;
+    font-size: calc(14px * var(--ui-font-scale, 1));
+    font-weight: clamp(100, calc(450 + var(--ui-weight-offset, 0)), 900);
     line-height: 1.55;
     font-feature-settings: 'ss01' on, 'cv02' on, 'cv03' on;
     -webkit-font-smoothing: antialiased;
@@ -296,7 +296,7 @@ html[data-theme='dark'][data-palette='cool'],
   h2,
   h3,
   h4 {
-    font-weight: 700;
+    font-weight: clamp(100, calc(700 + var(--ui-weight-offset, 0)), 900);
     letter-spacing: -0.025em;
   }
 
@@ -369,11 +369,11 @@ html[data-theme='dark'][data-palette='cool'],
   }
 
   .field-label {
-    @apply mb-1 flex items-center justify-between text-[12px] font-semibold text-muted;
+    @apply mb-1 flex items-center justify-between text-ui-12 font-semibold text-muted;
   }
 
   .soft-label {
-    @apply text-[10px] font-medium text-faint;
+    @apply text-ui-10 font-medium text-faint;
   }
 
   .relay-icon-btn {
@@ -381,11 +381,11 @@ html[data-theme='dark'][data-palette='cool'],
   }
 
   .section-title {
-    @apply flex items-center gap-2 text-[13px] font-bold tracking-[-0.01em] text-ink;
+    @apply flex items-center gap-2 text-ui-13 font-bold tracking-[-0.01em] text-ink;
   }
 
   .section-link {
-    @apply inline-flex min-h-8 items-center gap-1 py-1 text-[11px] font-semibold text-faint transition hover:text-ink;
+    @apply inline-flex min-h-8 items-center gap-1 py-1 text-ui-11 font-semibold text-faint transition hover:text-ink;
   }
 
   .relay-divider {
@@ -393,25 +393,50 @@ html[data-theme='dark'][data-palette='cool'],
   }
 
   .meta-pill {
-    @apply inline-flex h-5 items-center gap-1 rounded-md border border-line bg-soft px-1.5 text-[9.5px] font-semibold text-muted;
+    @apply inline-flex h-5 items-center gap-1 rounded-md border border-line bg-soft px-1.5 text-ui-9.5 font-semibold text-muted;
   }
 
   .count-chip {
-    @apply grid min-w-[20px] place-items-center rounded-[5px] bg-soft px-1.5 py-0.5 text-[9px] font-semibold text-faint;
+    @apply grid min-w-[20px] place-items-center rounded-[5px] bg-soft px-1.5 py-0.5 text-ui-9 font-semibold text-faint;
   }
 
   .relay-message-content p:first-child {
-    @apply text-[12px] font-semibold leading-5;
+    @apply text-ui-12 font-semibold leading-5;
   }
 
   .relay-message-content p + p {
-    @apply mt-0.5 text-[10px] font-medium leading-4 text-muted;
+    @apply mt-0.5 text-ui-10 font-medium leading-4 text-muted;
   }
+}
+
+/* The session workspace shares this document. Keep its inherited text and controls at their own scale. */
+.relay-remote {
+  --ui-font-scale: 1;
+  --ui-weight-offset: 0;
+  font-size: 14px;
+  font-weight: 450;
+}
+
+/* Element Plus overlays are mounted under body alongside the management application. */
+body,
+.relay-remote {
+  --el-font-size-base: calc(14px * var(--ui-font-scale, 1));
+  --el-font-size-small: calc(13px * var(--ui-font-scale, 1));
+  --el-font-size-extra-small: calc(12px * var(--ui-font-scale, 1));
+}
+
+.el-select__wrapper,
+.el-form-item__content {
+  font-size: var(--el-font-size-base);
+}
+
+.el-form-item__error {
+  font-size: var(--el-font-size-extra-small);
 }
 
 /* Element Plus */
 .el-button {
-  --el-button-font-weight: 650;
+  --el-button-font-weight: clamp(100, calc(650 + var(--ui-weight-offset, 0)), 900);
   border-radius: 10px;
   font-family: var(--el-font-family);
   transition:
@@ -505,12 +530,12 @@ html[data-theme='dark'][data-palette='cool'],
 .el-select-dropdown__item {
   height: 30px;
   line-height: 30px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
 }
 
 .el-select-dropdown__item.is-selected {
   color: var(--brand);
-  font-weight: 650;
+  font-weight: clamp(100, calc(650 + var(--ui-weight-offset, 0)), 900);
 }
 
 .el-popper.is-light,
@@ -531,7 +556,7 @@ html[data-theme='dark'][data-palette='cool'],
   height: 30px;
   border-radius: 6px;
   color: var(--text-2);
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-font-scale, 1));
   line-height: 30px;
 }
 
@@ -627,7 +652,7 @@ html[data-theme='dark'][data-palette='cool'],
   --el-table-header-text-color: var(--text-2);
   --el-fill-color-lighter: var(--surface-2);
   background: transparent;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
 }
 
 .el-table th.el-table__cell {
@@ -636,8 +661,8 @@ html[data-theme='dark'][data-palette='cool'],
   border-bottom: 1px solid var(--border) !important;
   background: var(--surface-2) !important;
   color: var(--text-2);
-  font-size: 11.5px;
-  font-weight: 650;
+  font-size: calc(11.5px * var(--ui-font-scale, 1));
+  font-weight: clamp(100, calc(650 + var(--ui-weight-offset, 0)), 900);
   letter-spacing: 0.02em;
   vertical-align: middle;
 }
@@ -671,8 +696,9 @@ html[data-theme='dark'][data-palette='cool'],
 
 .el-tag {
   --el-tag-border-radius: 6px;
+  --el-tag-font-size: var(--el-font-size-extra-small);
   border: 1px solid transparent;
-  font-weight: 600;
+  font-weight: clamp(100, calc(600 + var(--ui-weight-offset, 0)), 900);
 }
 
 .el-tag--info {
@@ -683,8 +709,8 @@ html[data-theme='dark'][data-palette='cool'],
 
 .el-form-item__label {
   color: var(--text-2);
-  font-size: 12px;
-  font-weight: 650;
+  font-size: calc(12px * var(--ui-font-scale, 1));
+  font-weight: clamp(100, calc(650 + var(--ui-weight-offset, 0)), 900);
   line-height: 1.4;
 }
 
@@ -714,15 +740,15 @@ html[data-theme='dark'][data-palette='cool'],
 .el-checkbox__label,
 .el-radio__label {
   color: var(--text-2);
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
 }
 
 .el-radio-button__inner {
   border-color: var(--border);
   background: var(--surface);
   color: var(--text-3);
-  font-size: 11px;
-  font-weight: 600;
+  font-size: calc(11px * var(--ui-font-scale, 1));
+  font-weight: clamp(100, calc(600 + var(--ui-weight-offset, 0)), 900);
   box-shadow: none !important;
 }
 
@@ -772,7 +798,7 @@ html[data-theme='dark'][data-palette='cool'],
 }
 
 .el-message__content {
-  font-size: 11.5px;
+  font-size: calc(11.5px * var(--ui-font-scale, 1));
   line-height: 1.5;
 }
 
@@ -789,14 +815,14 @@ html[data-theme='dark'][data-palette='cool'],
 }
 
 .el-message-box__title {
-  font-size: 16px;
-  font-weight: 700;
+  font-size: calc(16px * var(--ui-font-scale, 1));
+  font-weight: clamp(100, calc(700 + var(--ui-weight-offset, 0)), 900);
   letter-spacing: -0.02em;
 }
 
 .el-message-box__content {
   color: var(--text-2);
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   line-height: 1.65;
 }
 
@@ -818,7 +844,7 @@ html[data-theme='dark'][data-palette='cool'],
 
 .el-empty__description p {
   color: var(--text-3);
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-font-scale, 1));
 }
 
 /* Element Plus draws the arrow as a rotated square behind the popper.
@@ -829,7 +855,7 @@ html[data-theme='dark'][data-palette='cool'],
   --el-text-color-primary: var(--text);
   border-radius: 7px;
   color: var(--bg);
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
 }
 
 .el-popper.is-light {
@@ -844,13 +870,13 @@ html[data-theme='dark'][data-palette='cool'],
 .el-badge__content {
   border: 2px solid var(--surface);
   background: var(--danger);
-  font-size: 8px;
+  font-size: calc(8px * var(--ui-font-scale, 1));
 }
 
 .el-avatar {
   --el-avatar-bg-color: var(--surface-3);
   color: var(--text);
-  font-weight: 700;
+  font-weight: clamp(100, calc(700 + var(--ui-weight-offset, 0)), 900);
 }
 
 .el-upload {
@@ -879,7 +905,7 @@ html[data-theme='dark'][data-palette='cool'],
 .relay-dark-controls .el-select__placeholder,
 .relay-dark-controls .el-select__selected-item {
   color: #f0f3eb;
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-font-scale, 1));
 }
 
 .relay-dark-controls .el-input__inner::placeholder,
@@ -1007,13 +1033,13 @@ html[data-theme='dark'][data-palette='cool'],
 }
 
 .el-button {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
 }
 
 .el-button--small {
   height: 30px;
   padding: 0 11px;
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-font-scale, 1));
 }
 
 @media (max-width: 979px) {
@@ -1079,7 +1105,7 @@ html[data-theme='dark'][data-palette='cool'],
 .page-toolbar .el-button {
   height: 33px;
   padding: 0 13px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
 }
 
 @media (max-width: 639px) {

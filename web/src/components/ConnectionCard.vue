@@ -95,11 +95,11 @@ function handleCommand(command: string) {
       <DeviceIcon :icon="connection.settings?.icon" :os="connection.os" :size="38" />
       <div class="flex min-w-0 flex-1 flex-col gap-0.5 pt-0.5">
         <h3
-          class="truncate text-[13.5px] font-bold tracking-[-0.015em] text-ink"
+          class="truncate text-ui-13.5 font-bold tracking-[-0.015em] text-ink"
         >
           {{ connection.name }}
         </h3>
-        <div class="flex min-w-0 items-center gap-1 font-mono text-[10.5px] text-faint">
+        <div class="flex min-w-0 items-center gap-1 font-mono text-ui-10.5 text-faint">
           <span class="select-text truncate">{{ connection.host }}</span>
           <button
             type="button"
@@ -176,7 +176,7 @@ function handleCommand(command: string) {
       </div>
     </div>
 
-    <div class="mt-2.5 flex items-center gap-2 text-[10.5px] text-faint">
+    <div class="mt-2.5 flex items-center gap-2 text-ui-10.5 text-faint">
       <span
         class="inline-flex items-center gap-1.5 font-semibold text-muted"
         role="status"
@@ -194,7 +194,7 @@ function handleCommand(command: string) {
     <div class="mt-2 flex min-h-[21px] flex-wrap items-center gap-1">
       <span
         v-if="group"
-        class="inline-flex h-[21px] items-center gap-1.5 rounded-md bg-soft px-1.5 text-[10.5px] font-semibold text-muted"
+        class="inline-flex h-[21px] items-center gap-1.5 rounded-md bg-soft px-1.5 text-ui-10.5 font-semibold text-muted"
       >
         <span
           class="h-1 w-1 rounded-full"
@@ -205,17 +205,17 @@ function handleCommand(command: string) {
       <span
         v-for="tag in (connection.tags || []).slice(0, 2)"
         :key="tag"
-        class="inline-flex h-[21px] items-center rounded-md bg-soft px-1.5 text-[11px] font-semibold text-faint"
+        class="inline-flex h-[21px] items-center rounded-md bg-soft px-1.5 text-ui-11 font-semibold text-faint"
         >{{ tag }}</span
       >
       <span
         v-if="(connection.tags || []).length > 2"
-        class="inline-flex h-[21px] items-center rounded-md bg-soft px-1.5 text-[11px] font-semibold text-faint"
+        class="inline-flex h-[21px] items-center rounded-md bg-soft px-1.5 text-ui-11 font-semibold text-faint"
         >+{{ connection.tags.length - 2 }}</span
       >
     </div>
 
-    <div class="mt-2 flex min-w-0 items-center gap-3 text-[10.5px] text-faint">
+    <div class="mt-2 flex min-w-0 items-center gap-3 text-ui-10.5 text-faint">
       <span
         class="flex items-center gap-1 whitespace-nowrap"
         :title="probeDescription(connection)"
@@ -245,7 +245,7 @@ function handleCommand(command: string) {
     >
       <div class="flex min-w-0 items-center gap-1.5">
         <span
-          class="inline-flex h-[22px] items-center rounded-[5px] border border-line px-1.5 font-mono text-[9.5px] font-bold tracking-[0.04em] text-faint"
+          class="inline-flex h-[22px] items-center rounded-[5px] border border-line px-1.5 font-mono text-ui-9.5 font-bold tracking-[0.04em] text-faint"
           >{{ connection.protocol }}</span
         >
         <template v-if="wol">
@@ -269,7 +269,7 @@ function handleCommand(command: string) {
       </div>
       <button
         type="button"
-        class="connection-action inline-flex h-10 items-center rounded-lg px-2.5 text-[11px] font-semibold sm:h-[27px]"
+        class="connection-action inline-flex h-10 items-center rounded-lg px-2.5 text-ui-11 font-semibold sm:h-[27px]"
         :data-status="connection.status"
         @click="emit('connect', connection)"
       >

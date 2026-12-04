@@ -1,6 +1,6 @@
 import { computed, reactive, ref, watch } from "vue";
 import { api, setCSRF, ApiError } from "../api";
-import { defaultSettings } from "../data/seed";
+import { defaultSettings, uiFontLimits } from "../data/seed";
 import type {
   AccentName,
   Connection,
@@ -60,12 +60,21 @@ const metadata = reactive<{
 function preferenceKey() {
   return "remote-desktop.relay.preferences." + backend.user?.uid;
 }
+function validFontValue(value: unknown, limits: { min: number; max: number }, fallback: number) {
+  return typeof value === "number" && value >= limits.min && value <= limits.max ? value : fallback;
+}
 function loadPreferences() {
   let saved: any = {};
   try {
     saved = JSON.parse(localStorage.getItem(preferenceKey()) || "{}");
   } catch {}
-  Object.assign(state.settings, defaultSettings, saved.settings || {});
+  const { uiFontScale, ...settings } = saved?.settings || {};
+  const legacySize = [1, 1.25, 1.5].includes(uiFontScale)
+    ? defaultSettings.uiFontSize * uiFontScale
+    : defaultSettings.uiFontSize;
+  Object.assign(state.settings, defaultSettings, settings);
+  state.settings.uiFontSize = validFontValue(settings.uiFontSize ?? legacySize, uiFontLimits.size, defaultSettings.uiFontSize);
+  state.settings.uiFontWeight = validFontValue(settings.uiFontWeight, uiFontLimits.weight, defaultSettings.uiFontWeight);
   if (!["connections", "sessions"].includes(state.settings.startPage))
     state.settings.startPage = "connections";
   state.settings.notifications = {
@@ -108,6 +117,8 @@ export function applyPreferences() {
   root.classList.toggle("dark", dark);
   root.dataset.palette = state.settings.palette;
   root.dataset.density = state.settings.density;
+  root.style.setProperty("--ui-font-scale", String(state.settings.uiFontSize / defaultSettings.uiFontSize));
+  root.style.setProperty("--ui-weight-offset", String(state.settings.uiFontWeight - defaultSettings.uiFontWeight));
   root.dataset.reduceMotion = String(state.settings.reduceMotion);
   const colors = accentMap[state.settings.accent] || accentMap[defaultSettings.accent];
   ["--accent", "--accent-strong", "--accent-ink", "--accent-deep"].forEach(
@@ -468,8 +479,8 @@ export async function saveConnection(p: ConnectionInput, auth?: { login: Connect
       ...(old?.settings || {
         security: "nla",
         certificatePolicy: "verify",
-        authMode: "password",
       }),
+      authMode: p.authMode ?? old?.settings?.authMode ?? "password",
       wallpaper: p.wallpaper ?? old?.settings?.wallpaper,
       icon: p.icon ?? old?.settings?.icon ?? "auto",
       fileClipboard: (p.protocol || "RDP") === "RDP" &&

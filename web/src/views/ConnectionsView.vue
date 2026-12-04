@@ -460,7 +460,7 @@ async function probe(row: Connection) {
     </div>
 
     <div class="flex min-h-[34px] flex-wrap items-center justify-between gap-2 px-0.5">
-      <h2 class="text-[11px] font-medium text-muted">
+      <h2 class="text-ui-11 font-medium text-muted">
         {{ resultLabel
         }}<span v-if="activeGroupName" class="text-faint">
           · {{ activeGroupName }}</span
@@ -470,7 +470,7 @@ async function probe(row: Connection) {
       <button
         v-if="filtersActive"
         type="button"
-        class="flex items-center gap-1 text-[10.5px] font-semibold text-faint hover:text-ink"
+        class="flex items-center gap-1 text-ui-10.5 font-semibold text-faint hover:text-ink"
         @click="clearFilters"
       >
         <X :size="11" />清除筛选
@@ -512,10 +512,10 @@ async function probe(row: Connection) {
               <div class="flex items-center gap-2.5">
                 <DeviceIcon :icon="row.settings?.icon" :os="row.os" :size="30" />
                 <div class="flex min-w-0 flex-col gap-px">
-                  <span class="truncate text-[12px] font-semibold text-ink">{{
+                  <span class="truncate text-ui-12 font-semibold text-ink">{{
                     row.name
                   }}</span>
-                  <span class="truncate font-mono text-[10.5px] text-faint">{{
+                  <span class="truncate font-mono text-ui-10.5 text-faint">{{
                     row.host
                   }}</span>
                 </div>
@@ -525,7 +525,7 @@ async function probe(row: Connection) {
           <el-table-column label="状态" width="78">
             <template #default="{ row }: { row: Connection }">
               <span
-                class="flex items-center gap-1.5 text-[11px] font-semibold text-muted"
+                class="flex items-center gap-1.5 text-ui-11 font-semibold text-muted"
                 ><span
                   class="h-[7px] w-[7px] rounded-full"
                   :class="
@@ -563,7 +563,7 @@ async function probe(row: Connection) {
           <el-table-column label="协议" width="66">
             <template #default="{ row }: { row: Connection }">
               <span
-                class="inline-flex h-[21px] items-center rounded-[5px] border border-line px-1.5 font-mono text-[10px] font-bold text-faint"
+                class="inline-flex h-[21px] items-center rounded-[5px] border border-line px-1.5 font-mono text-ui-10 font-bold text-faint"
                 >{{ row.protocol }}</span
               >
             </template>
@@ -611,7 +611,7 @@ async function probe(row: Connection) {
                 ></el-tooltip>
                 <button
                   type="button"
-                  class="connection-action ml-1 inline-flex h-[29px] items-center whitespace-nowrap rounded-[7px] px-2 text-[10.5px] font-semibold sm:h-[26px]"
+                  class="connection-action ml-1 inline-flex h-[29px] items-center whitespace-nowrap rounded-[7px] px-2 text-ui-10.5 font-semibold sm:h-[26px]"
                   :data-status="row.status"
                   @click="launchRemote(row)"
                 >
@@ -632,8 +632,8 @@ async function probe(row: Connection) {
         class="mb-1 grid h-12 w-12 place-items-center rounded-xl border border-line bg-soft text-faint"
         ><SearchX :size="24"
       /></span>
-      <h3 class="text-[15px] font-bold text-ink">没有匹配的连接</h3>
-      <p class="mb-2 max-w-[350px] text-[11.5px] leading-6 text-faint">
+      <h3 class="text-ui-15 font-bold text-ink">没有匹配的连接</h3>
+      <p class="mb-2 max-w-[350px] text-ui-11.5 leading-6 text-faint">
         没有找到符合当前搜索和筛选条件的设备。试试调整关键词或清除筛选。
       </p>
       <div class="flex gap-2">
@@ -675,7 +675,7 @@ async function probe(row: Connection) {
 .connections-toolbar { container-type: inline-size; container-name: connection-tools; }
 .connection-group-row { display: flex; align-items: center; gap: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
 .connection-group-tabs { display: flex; align-items: center; gap: 4px; min-width: 0; flex: 1; }
-.connection-group-tab { display: inline-flex; align-items: center; gap: 6px; height: 34px; max-width: 160px; padding: 0 10px; border-radius: 8px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.connection-group-tab { display: inline-flex; align-items: center; gap: 6px; height: 34px; max-width: 160px; padding: 0 10px; border-radius: 8px; font-size: calc(13px * var(--ui-font-scale, 1)); font-weight: clamp(100, calc(600 + var(--ui-weight-offset, 0)), 900); white-space: nowrap; }
 .connection-group-picker { display: none; min-width: 0; flex: 1; }
 .connection-group-picker .el-select { width: 100%; }
 .connection-group-picker .el-select__input:focus-visible { outline: none; }

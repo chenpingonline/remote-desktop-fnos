@@ -205,22 +205,22 @@ onBeforeUnmount(() => {
               size="large"
               placeholder="搜索设备、连接或输入命令…"
               aria-label="搜索设备、连接或命令"
-              class="command-search flex-1 [&_.el-input__wrapper]:!min-h-[48px] [&_.el-input__wrapper]:!bg-transparent [&_.el-input__wrapper]:!px-0 [&_.el-input__wrapper]:!shadow-none [&_.el-input__inner]:!text-[15px]"
+              class="command-search flex-1 [&_.el-input__wrapper]:!min-h-[48px] [&_.el-input__wrapper]:!bg-transparent [&_.el-input__wrapper]:!px-0 [&_.el-input__wrapper]:!shadow-none [&_.el-input__inner]:!text-ui-15"
             >
               <template #prefix><Search :size="18" class="mr-1 text-faint" /></template>
-              <template #suffix><kbd class="rounded-[5px] border border-line bg-soft px-1.5 py-1 text-[10px] font-bold text-faint">ESC</kbd></template>
+              <template #suffix><kbd class="rounded-[5px] border border-line bg-soft px-1.5 py-1 text-ui-10 font-bold text-faint">ESC</kbd></template>
             </el-input>
           </div>
 
           <div class="flex-1 overflow-y-auto px-2 pb-2 pt-1.5">
             <div v-if="!flatItems.length" class="flex flex-col items-center gap-1.5 px-6 py-9 text-center">
               <span class="mb-1 grid h-11 w-11 place-items-center rounded-xl border border-line bg-soft text-faint"><Search :size="19" /></span>
-              <p class="text-[12.5px] font-semibold text-ink">没有找到与「{{ query }}」相关的结果</p>
-              <span class="text-[10.5px] text-faint">试试设备名称、主机地址或协议</span>
+              <p class="text-ui-12.5 font-semibold text-ink">没有找到与「{{ query }}」相关的结果</p>
+              <span class="text-ui-10.5 text-faint">试试设备名称、主机地址或协议</span>
             </div>
 
             <div v-for="group in filtered" :key="group.label" class="pt-1.5">
-              <p class="px-2 py-1 text-[10px] font-bold uppercase tracking-[0.11em] text-faint">{{ group.label }}</p>
+              <p class="px-2 py-1 text-ui-10 font-bold uppercase tracking-[0.11em] text-faint">{{ group.label }}</p>
               <button
                 v-for="item in group.items"
                 :key="item.key"
@@ -239,22 +239,22 @@ onBeforeUnmount(() => {
                   ></span>
                 </span>
                 <span class="flex min-w-0 flex-1 flex-col gap-px">
-                  <span class="truncate text-[12.5px] font-semibold text-ink">{{ item.label }}</span>
-                  <span class="truncate text-[10.5px] text-faint">{{ item.hint }}</span>
+                  <span class="truncate text-ui-12.5 font-semibold text-ink">{{ item.label }}</span>
+                  <span class="truncate text-ui-10.5 text-faint">{{ item.hint }}</span>
                 </span>
-                <span v-if="item.meta" class="whitespace-nowrap text-[10.5px] text-faint">{{ item.meta }}</span>
+                <span v-if="item.meta" class="whitespace-nowrap text-ui-10.5 text-faint">{{ item.meta }}</span>
                 <ArrowUpRight :size="14" class="text-transparent" :class="flatItems[selected]?.key === item.key ? '!text-faint' : ''" />
               </button>
             </div>
           </div>
 
           <footer class="flex min-h-[36px] items-center justify-between border-t border-line bg-soft px-3.5">
-            <div class="flex items-center gap-3.5 text-[10.5px] text-faint">
+            <div class="flex items-center gap-3.5 text-ui-10.5 text-faint">
               <span class="flex items-center gap-1"><kbd class="rounded border border-line bg-surface px-1 py-0.5">↑</kbd><kbd class="rounded border border-line bg-surface px-1 py-0.5">↓</kbd> 选择</span>
               <span class="flex items-center gap-1"><kbd class="rounded border border-line bg-surface px-1 py-0.5">↵</kbd> 打开</span>
               <span class="hidden items-center gap-1 sm:flex"><kbd class="flex items-center gap-0.5 rounded border border-line bg-surface px-1 py-0.5"><Command :size="9" />K</kbd> 命令</span>
             </div>
-            <span class="text-[11px] font-semibold tracking-[-0.04em] text-faint">relay</span>
+            <span class="text-ui-11 font-semibold tracking-[-0.04em] text-faint">relay</span>
           </footer>
         </section>
       </div>

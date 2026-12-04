@@ -1,3 +1,6 @@
+const uiSize = length => `calc(${length} * var(--ui-font-scale, 1))`
+const uiPixelSizes = [9, 9.5, 10, 10.5, 11, 11.5, 12, 12.5, 13, 13.5, 14, 15, 17, 18]
+
 /** @type {import('tailwindcss').Config} */
 export default {
   content: ['./index.html', './src/**/*.{vue,js,ts,jsx,tsx}'],
@@ -36,6 +39,17 @@ export default {
           active: 'var(--sidebar-active)',
           icon: 'var(--sidebar-icon-active)',
         },
+      },
+      fontWeight: Object.fromEntries(
+        Object.entries({ normal: 400, medium: 500, semibold: 600, bold: 700, extrabold: 800 })
+          .map(([name, weight]) => [name, `clamp(100, calc(${weight} + var(--ui-weight-offset, 0)), 900)`]),
+      ),
+      fontSize: {
+        ...Object.fromEntries(uiPixelSizes.map(px => [`ui-${px}`, uiSize(`${px}px`)])),
+        xs: [uiSize('0.75rem'), uiSize('1rem')],
+        sm: [uiSize('0.875rem'), uiSize('1.25rem')],
+        base: [uiSize('1rem'), uiSize('1.5rem')],
+        lg: [uiSize('1.125rem'), uiSize('1.75rem')],
       },
       fontFamily: {
         sans: [

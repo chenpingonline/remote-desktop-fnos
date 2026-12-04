@@ -33,7 +33,7 @@ const accountItem = { label: '设置', to: '/settings', name: 'settings', icon: 
         v-for="item in navItems"
         :key="item.name"
         :to="item.to"
-        class="group relative mb-1.5 flex h-11 items-center gap-2.5 rounded-[9px] px-2 text-[13px] font-medium tracking-[0.01em] transition nav:h-9"
+        class="group relative mb-1.5 flex h-11 items-center gap-2.5 rounded-[9px] px-2 text-ui-13 font-medium tracking-[0.01em] transition nav:h-9"
         :class="route.name === item.name
           ? 'bg-sidebar-active text-sidebar-text'
           : 'text-sidebar-text hover:bg-sidebar-hover'"
@@ -54,7 +54,7 @@ const accountItem = { label: '设置', to: '/settings', name: 'settings', icon: 
         <span class="flex-1">{{ item.label }}</span>
         <span
           v-if="item.count"
-          class="grid h-[18px] min-w-[20px] place-items-center rounded-md px-1.5 text-[10px] font-semibold tabular-nums leading-none"
+          class="grid h-[18px] min-w-[20px] place-items-center rounded-md px-1.5 text-ui-10 font-semibold tabular-nums leading-none"
           :class="route.name === item.name ? 'bg-accent text-accent-ink' : 'bg-sidebar-soft text-sidebar-muted'"
         >{{ item.count }}</span>
       </RouterLink>
@@ -63,7 +63,7 @@ const accountItem = { label: '设置', to: '/settings', name: 'settings', icon: 
 
       <RouterLink
         :to="accountItem.to"
-        class="group relative flex h-11 items-center gap-2.5 rounded-[9px] px-2 text-[13px] font-medium tracking-[0.01em] transition nav:h-9"
+        class="group relative flex h-11 items-center gap-2.5 rounded-[9px] px-2 text-ui-13 font-medium tracking-[0.01em] transition nav:h-9"
         :class="route.name === accountItem.name
           ? 'bg-sidebar-active text-sidebar-text'
           : 'text-sidebar-text hover:bg-sidebar-hover'"
@@ -89,8 +89,8 @@ const accountItem = { label: '设置', to: '/settings', name: 'settings', icon: 
           <Monitor :size="18" :stroke-width="1.8" aria-hidden="true" />
         </span>
         <div class="flex min-w-0 flex-1 flex-col gap-px">
-          <span class="text-[12px] font-semibold leading-tight text-sidebar-text">远程桌面</span>
-          <span class="text-[10px] leading-tight tabular-nums text-sidebar-faint">版本 {{ backend.capabilities.version || '—' }}</span>
+          <span class="text-ui-12 font-semibold leading-tight text-sidebar-text">远程桌面</span>
+          <span class="text-ui-10 leading-tight tabular-nums text-sidebar-faint">版本 {{ backend.capabilities.version || '—' }}</span>
         </div>
       </div>
     </div>

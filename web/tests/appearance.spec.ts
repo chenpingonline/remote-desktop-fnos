@@ -86,3 +86,62 @@ test("tooltips use rounded containers without arrows in both themes", async ({ p
     await expect(tooltip).toBeHidden();
   }
 });
+
+test("management font size and weight migrate and persist per user", async ({ page }) => {
+  let uid = "font-qa";
+  await page.route("**/api/v1/**", route => route.fulfill({
+    json: new URL(route.request().url()).pathname.endsWith("/me")
+      ? { uid, name: uid, admin: false, csrfToken: "qa" }
+      : { items: [] },
+  }));
+  await page.goto("#/settings");
+  const appearance = page.getByRole("tab", { name: "外观", exact: true });
+  await appearance.click();
+  const navigation = page.getByRole("link", { name: "设置", exact: true });
+  const size = page.getByRole("spinbutton", { name: "字体大小" });
+  const weight = page.getByRole("spinbutton", { name: "字体粗细" });
+  const toolbar = page.locator(".remote-new-session");
+  const sessionStyle = () => toolbar.evaluate(el => [getComputedStyle(el).fontSize, getComputedStyle(el).fontWeight]);
+  const original = await sessionStyle();
+  await expect(size).toHaveValue("14");
+  await expect(weight).toHaveValue("450");
+  await page.evaluate(() => localStorage.setItem("remote-desktop.relay.preferences.font-qa",
+    JSON.stringify({ settings: { uiFontScale: 1.25 } })));
+  await page.reload();
+  await appearance.click();
+  await expect(size).toHaveValue("17.5");
+  await size.fill("18");
+  await size.press("Tab");
+  await weight.fill("625");
+  await weight.press("Tab");
+  await expect(page.locator("body")).toHaveCSS("font-size", "18px");
+  await expect(page.locator("body")).toHaveCSS("font-weight", "625");
+  await expect(navigation).toHaveCSS("font-weight", "675");
+  expect(await sessionStyle()).toEqual(original);
+  await page.reload();
+  await appearance.click();
+  await expect(size).toHaveValue("18");
+  await expect(weight).toHaveValue("625");
+  await size.fill("");
+  await size.press("Tab");
+  await expect(size).toHaveValue("14");
+  await expect(weight).toHaveValue("625");
+  await size.fill("20");
+  await size.press("Tab");
+  const accent = page.getByRole("button", { name: "丁香", exact: true });
+  await accent.click();
+  await page.getByRole("button", { name: "恢复默认字体" }).click();
+  await expect(size).toHaveValue("14");
+  await expect(weight).toHaveValue("450");
+  expect(await sessionStyle()).toEqual(original);
+  await page.reload();
+  await appearance.click();
+  await expect(size).toHaveValue("14");
+  await expect(weight).toHaveValue("450");
+  await expect(accent).toHaveAttribute("aria-pressed", "true");
+
+  uid = "font-qa-other";
+  await page.reload();
+  await expect(navigation).toHaveCSS("font-size", "13px");
+  await expect(navigation).toHaveCSS("font-weight", "500");
+});

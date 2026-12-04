@@ -145,6 +145,8 @@ export interface Settings {
   accent: AccentName;
   palette: PaletteName;
   density: Density;
+  uiFontSize: number;
+  uiFontWeight: number;
   reduceMotion: boolean;
   notifications: NotificationSettings;
   quietHours: string;
@@ -167,6 +169,7 @@ export interface ConnectionLogin {
 }
 
 export interface ConnectionInput {
+  authMode?: "password" | "none";
   wallpaper?: boolean;
   icon?: string;
   version?: number;

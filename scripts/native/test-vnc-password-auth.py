@@ -52,7 +52,7 @@ def connect_engine(timeout):
         raise
 
 
-def check(schemes, should_connect):
+def check(schemes, expected_scheme, password='synthetic-only', version='003.008'):
     listener = socket.socket()
     listener.bind(('127.0.0.1', 0))
     listener.listen()
@@ -64,18 +64,22 @@ def check(schemes, should_connect):
         try:
             with listener.accept()[0] as conn:
                 conn.settimeout(10)
-                conn.sendall(b'RFB 003.889\n')
+                conn.sendall(f'RFB {version}\n'.encode())
                 assert exact(conn, 12).startswith(b'RFB 003.')
-                conn.sendall(bytes([len(schemes), *schemes]))
-                try:
-                    selected.append(exact(conn, 1)[0])
-                except EOFError:
-                    assert not should_connect
-                    return
-                assert should_connect and selected == [2], selected
-                conn.sendall(bytes(range(16)))  # synthetic VNC password challenge
-                exact(conn, 16)  # synthetic server accepts the response, no real secret
-                conn.sendall(struct.pack('!I', 0))
+                if version == '003.003':
+                    scheme, = schemes
+                    conn.sendall(struct.pack('!I', scheme))
+                else:
+                    conn.sendall(bytes([len(schemes), *schemes]))
+                    scheme = exact(conn, 1)[0]
+                    selected.append(scheme)
+                    assert scheme == expected_scheme, selected
+                if scheme == 2:
+                    conn.sendall(bytes(range(16)))  # synthetic VNC password challenge
+                    exact(conn, 16)
+                    assert expected_scheme == 2, 'unexpected password response'
+                if scheme == 2 or version != '003.003':
+                    conn.sendall(struct.pack('!I', 0))
                 exact(conn, 1)  # ClientInit shared flag
                 pixel_format = struct.pack('!BBBBHHHBBBxxx', 32, 24, 0, 1, 255, 255, 255, 16, 8, 0)
                 name = b'Synthetic VNC regression'
@@ -112,24 +116,26 @@ def check(schemes, should_connect):
         assert args[0] == 'args', args
         for parts in [('size', '800', '600', '96'), ('audio',), ('video',), ('image', 'image/png', 'image/jpeg'), ('timezone', 'UTC')]:
             conn.sendall(encode(*parts))
-        values = {'hostname': '127.0.0.1', 'port': str(listener.getsockname()[1]), 'password': 'synthetic-only'}
+        values = {'hostname': '127.0.0.1', 'port': str(listener.getsockname()[1]), 'password': password}
         conn.sendall(encode('connect', *(name if name.startswith('VERSION_') else values.get(name, '') for name in args[1:])))
         size_seen = False
         while True:
             parts = read_instruction(conn)
             if parts[0] == 'error':
-                assert not should_connect, parts
+                assert expected_scheme is None, parts
                 break
+            assert parts[0] != 'required', 'unexpected credential prompt'
             if parts[0] == 'size' and parts[1:] == ['0', '64', '48']:
                 size_seen = True
             if parts[0] == 'sync':
-                assert should_connect and size_seen, parts
+                assert expected_scheme is not None and size_seen, parts
                 break
         conn.sendall(encode('disconnect'))
     assert finished.wait(10), 'RFB fixture did not finish'
     assert not failures, failures
-    assert selected == ([2] if should_connect else []), selected
-    print(f'offered={schemes} selected={selected}: ' + ('frame received' if should_connect else 'unsupported account auth rejected'))
+    if version != '003.003':
+        assert selected == ([] if expected_scheme is None else [expected_scheme]), selected
+    print(f'RFB {version} offered={schemes}: ' + ('connection rejected' if expected_scheme is None else f'frame received (scheme {expected_scheme})'))
 
 
 env = dict(os.environ, LD_LIBRARY_PATH='/out/lib', OPENSSL_MODULES='/out/lib/ossl-modules')
@@ -145,9 +151,14 @@ try:
                 break
         except OSError:
             time.sleep(.05)
-    check([30, 2], True)
-    check([2], True)
-    check([30], False)
+    check([30, 2], 2, version='003.889')
+    check([2], 2)
+    check([30], None)
+    check([1], 1, password='')
+    check([2, 1], 1, password='')
+    check([2], None, password='')
+    check([1], 1, password='', version='003.003')
+    check([2], None, password='', version='003.003')
 finally:
     process.terminate()
     process.wait(timeout=5)

@@ -187,7 +187,7 @@ async function submit() {
         class="mt-1 flex items-start gap-2 rounded-lg border border-line bg-soft p-2 text-info"
       >
         <Zap :size="13" class="mt-0.5 flex-none" />
-        <span class="text-[10.5px] leading-4 text-faint"
+        <span class="text-ui-10.5 leading-4 text-faint"
           >由 NAS 向直连网段发送 UDP 9
           魔术包，目标设备需启用网络唤醒。发送成功不代表设备已经开机。名称随关联连接保存。</span
         >

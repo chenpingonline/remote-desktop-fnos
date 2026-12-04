@@ -15,7 +15,7 @@ defineProps<{
       <button class="relay-icon-btn" type="button" aria-label="打开导航" @click="toggleSidebar()">
         <Menu :size="18" />
       </button>
-      <span class="truncate text-[13px] font-semibold text-ink">{{ title }}</span>
+      <span class="truncate text-ui-13 font-semibold text-ink">{{ title }}</span>
     </div>
   </div>
 </template>

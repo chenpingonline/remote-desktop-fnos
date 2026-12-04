@@ -906,11 +906,12 @@ for (const protocol of ["vnc", "rdp"] as const) {
     const credentials = async () => (await (await page.request.get(base + "/credentials")).json()).items;
     const originalCount = (await credentials()).length;
     const card = page.locator(".connection-card").filter({ hasText: c.name });
+    const connectedTab = page.getByRole("tab", { name: `${c.name}，已连接`, exact: true });
     const loginDialog = page.getByRole("dialog", { name: "远程登录", exact: true });
     const remember = loginDialog.getByRole("checkbox", { name: "记住凭据，下次自动使用" });
     let savedId = "";
     async function openLogin() {
-      await card.getByRole("button", { name: "快速连接", exact: true }).click();
+      await card.getByRole("button", { name: "连接", exact: true }).click();
       if (protocol === "rdp") {
         const trust = page.getByRole("button", { name: "信任此电脑并连接", exact: true });
         // First RDP connection requires explicit trust of the synthetic cert.
@@ -919,19 +920,26 @@ for (const protocol of ["vnc", "rdp"] as const) {
       }
       await expect(loginDialog).toBeVisible();
       await expect(remember).not.toBeChecked();
-      if (protocol === "rdp") await loginDialog.getByLabel("远程用户名", { exact: true }).fill("synthetic-remember-user");
-      await loginDialog.getByLabel("远程密码", { exact: true }).fill("synthetic-remember-password");
+      const connectButton = loginDialog.getByRole("button", { name: "连接", exact: true });
+      await expect(connectButton).toBeDisabled();
+      if (protocol === "rdp") {
+        await loginDialog.getByLabel("远程用户名", { exact: true }).fill("synthetic-remember-user");
+        await expect(loginDialog.getByLabel("远程密码", { exact: true })).toHaveValue("");
+      } else {
+        await loginDialog.getByLabel("远程密码", { exact: true }).fill("synthetic-remember-password");
+      }
+      await expect(connectButton).toBeEnabled();
     }
     async function closeDesktop() {
-      await page.getByRole("button", { name: "关闭远程工作区", exact: true }).click();
-      await page.getByRole("button", { name: "断开并关闭", exact: true }).click();
+      await page.getByRole("button", { name: "断开当前会话", exact: true }).click();
+      await page.getByRole("button", { name: "断开连接", exact: true }).click();
       await expect(page.locator(".relay-remote")).not.toBeVisible();
     }
     try {
       await page.reload();
       await openLogin();
       await loginDialog.getByRole("button", { name: "连接", exact: true }).click();
-      await expect(page.locator(".desktop-tools .status")).toHaveText("已连接");
+      await expect(connectedTab).toBeVisible();
       expect((await (await page.request.get(base + "/connections/" + c.id)).json()).credentialId).toBeFalsy();
       expect((await credentials()).length).toBe(originalCount);
       await closeDesktop();
@@ -958,7 +966,7 @@ for (const protocol of ["vnc", "rdp"] as const) {
         await page.setViewportSize({ width: 1280, height: 800 });
       }
       await loginDialog.getByRole("button", { name: "连接", exact: true }).click();
-      await expect(page.locator(".desktop-tools .status")).toHaveText("已连接");
+      await expect(connectedTab).toBeVisible();
       await expect(loginDialog).not.toBeVisible();
       const saved = await (await page.request.get(base + "/connections/" + c.id)).json();
       savedId = saved.credentialId;
@@ -969,8 +977,8 @@ for (const protocol of ["vnc", "rdp"] as const) {
       expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain("synthetic-remember-password");
       await closeDesktop();
       await page.reload();
-      await card.getByRole("button", { name: "快速连接", exact: true }).click();
-      await expect(page.locator(".desktop-tools .status")).toHaveText("已连接");
+      await card.getByRole("button", { name: "连接", exact: true }).click();
+      await expect(connectedTab).toBeVisible();
       await expect(loginDialog).not.toBeVisible();
       expect((await credentials()).length).toBe(originalCount + 1);
       await closeDesktop();
