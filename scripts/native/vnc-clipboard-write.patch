@@ -1,0 +1,57 @@
+--- a/src/protocols/vnc/vnc.c
++++ b/src/protocols/vnc/vnc.c
+@@ -293,7 +293,11 @@
+ 
+     /* Actually handle messages (this may result in drawing to the
+      * guac_display, resizing the display buffer, etc.) */
++    /* Handling a frame may also write a framebuffer update request. Keep it
++     * outside multipart client messages such as ClientCutText. */
++    pthread_mutex_lock(&vnc_client->message_lock);
+     rfbBool retval = HandleRFBServerMessage(rfb_client);
++    pthread_mutex_unlock(&vnc_client->message_lock);
+ 
+     /* Use the buffer of libvncclient directly if it matches the guac_display
+      * format */
+--- a/src/protocols/vnc/input.c
++++ b/src/protocols/vnc/input.c
+@@ -41,8 +41,11 @@
+         guac_recording_report_mouse(vnc_client->recording, x, y, mask);
+ 
+     /* Send VNC event only if finished connecting */
+-    if (rfb_client != NULL)
++    if (rfb_client != NULL) {
++        pthread_mutex_lock(&vnc_client->message_lock);
+         SendPointerEvent(rfb_client, x, y, mask);
++        pthread_mutex_unlock(&vnc_client->message_lock);
++    }
+ 
+     return 0;
+ }
+@@ -58,8 +61,11 @@
+                 keysym, pressed);
+ 
+     /* Send VNC event only if finished connecting */
+-    if (rfb_client != NULL)
++    if (rfb_client != NULL) {
++        pthread_mutex_lock(&vnc_client->message_lock);
+         SendKeyEvent(rfb_client, keysym, pressed);
++        pthread_mutex_unlock(&vnc_client->message_lock);
++    }
+ 
+     return 0;
+ }
+--- a/src/protocols/vnc/clipboard.c
++++ b/src/protocols/vnc/clipboard.c
+@@ -114,8 +114,11 @@
+                writer, &output, sizeof(output_data));
+ 
+     /* Send via VNC only if finished connecting */
+-    if (rfb_client != NULL)
++    if (rfb_client != NULL) {
++        pthread_mutex_lock(&vnc_client->message_lock);
+         SendClientCutText(rfb_client, output_data, output - output_data);
++        pthread_mutex_unlock(&vnc_client->message_lock);
++    }
+ 
+     return 0;
+ }

@@ -518,7 +518,7 @@ export async function saveConnection(p: ConnectionInput, auth?: { login: Connect
   await refreshWorkspace();
   return mapConnection(saved);
 }
-export type ClipboardChanges = { clipboard?: "text" | "disabled"; fileClipboard?: boolean };
+export type ClipboardChanges = { clipboard?: "text" | "disabled"; fileClipboard?: boolean; vncClipboardEncoding?: string };
 export async function saveClipboardSettings(id: string, changes: ClipboardChanges) {
   const connection = await api("/connections/" + id);
   const saved = await api("/connections/" + id, "PATCH", {

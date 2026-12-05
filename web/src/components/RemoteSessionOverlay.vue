@@ -32,6 +32,7 @@ const sessions = ref<
     protocol: string;
     targetOs: string;
     clipboard: boolean;
+    vncClipboardEncoding?: string;
     fileClipboard: boolean;
     renderMode: RenderMode;
     wallpaper: boolean;
@@ -155,6 +156,7 @@ async function start(
     protocol: c.protocol,
     targetOs: c.targetOs,
     fileClipboard: c.protocol === "rdp" && !!c.settings.fileClipboard,
+    vncClipboardEncoding: c.settings.vncClipboardEncoding,
     clipboard: c.settings.clipboard === "text",
     progress: flow,
   });
@@ -563,6 +565,7 @@ onBeforeUnmount(() => {
           :connection-id="s.connectionId"
           :target-os="s.targetOs"
           :clipboard="s.clipboard"
+          :vnc-clipboard-encoding="s.vncClipboardEncoding"
           :file-clipboard="s.fileClipboard"
           :render-mode="s.renderMode"
           :wallpaper="s.wallpaper"

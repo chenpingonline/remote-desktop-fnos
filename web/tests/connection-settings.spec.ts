@@ -53,3 +53,17 @@ test('clipboard changes are saved per connection and applied on reconnect', asyn
   await expect(files).toHaveCount(0);
   await expect(page.getByRole('switch', { name: '文本剪贴板' })).toBeVisible();
 });
+
+test('VNC reconnect applies the selected clipboard encoding', async ({ page }) => {
+  await page.goto(preview + '?workspace');
+  const settings = page.getByRole('button', { name: '会话设置', exact: true });
+  const encoding = page.getByRole('combobox', { name: '剪贴板文本编码' });
+  await settings.click();
+  await expect(encoding).toHaveText('UTF-8');
+  await encoding.click();
+  await page.getByRole('option', { name: 'Latin-1（旧服务器）' }).click();
+  await page.getByRole('button', { name: '重新连接并应用' }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__createdSessions.length)).toBe(2);
+  await settings.click();
+  await expect(encoding).toHaveText('Latin-1（旧服务器）');
+});

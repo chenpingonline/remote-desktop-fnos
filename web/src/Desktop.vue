@@ -3,10 +3,10 @@ import { displayTransform, performanceDisplay, loadWallpaper, saveWallpaper, loa
 import AppSelect from "./components/AppSelect.vue";
 import { ref, computed, onMounted, onBeforeUnmount, watch, useId, nextTick } from "vue";
 import Guacamole from "./vendor/guacamole.js";
-import { sendClipboard, receiveClipboard } from "./clipboard";
+import { sendClipboard, receiveClipboard, copyTextWithEvent } from "./clipboard";
 import { beginFileOffer, clearFileOffer, finishFileOffer, fileClipboardMime, fileOffer } from "./file-clipboard";
 import type { ClipboardChanges } from "./stores/app";
-import { api, states, reasons } from "./api";
+import { api, states, reasons, readCopiedSelection } from "./api";
 import { Maximize, Unplug, Send, Monitor, SlidersHorizontal, X, Settings, Clipboard } from "lucide-vue-next";
 const props = defineProps<{
     sessionId: string;
@@ -15,6 +15,7 @@ const props = defineProps<{
     connectionId?: string;
     targetOs?: string;
     clipboard: boolean;
+    vncClipboardEncoding?: string;
     fileClipboard?: boolean;
     toolbarTarget?: string;
     active?: boolean;
@@ -23,8 +24,11 @@ const props = defineProps<{
   }>(),
   emit = defineEmits<{ "status-change": [status: string]; close: []; reconnect: [wallpaper?: boolean, clipboardChanges?: ClipboardChanges]; progress: [stage: "connecting" | "waiting" | "ready" | "failed", message?: string] }>();
 const textEnabled = ref(props.clipboard);
+const initialEncoding = props.vncClipboardEncoding || "UTF-8";
+const clipboardEncoding = ref(initialEncoding);
 const filesEnabled = ref(!!props.fileClipboard);
 const clipboardChanges = computed<ClipboardChanges>(() => ({
+  ...(props.protocol === "vnc" && clipboardEncoding.value !== initialEncoding ? { vncClipboardEncoding: clipboardEncoding.value } : {}),
   ...(textEnabled.value !== props.clipboard ? { clipboard: textEnabled.value ? "text" as const : "disabled" as const } : {}),
   ...(props.protocol === "rdp" && filesEnabled.value !== !!props.fileClipboard ? { fileClipboard: filesEnabled.value } : {}),
 }));
@@ -232,9 +236,16 @@ const canvas = ref<HTMLElement>(),
   text = ref(""),
   zoom = ref("fit"),
   clipboardOpen = ref(false),
-  clipboardInfo = ref(props.fileClipboard ? "在一个 RDP 会话复制文件，切换到另一个会话粘贴" : "已启用文字双向同步");
+  initialClipboardInfo = (props.fileClipboard ? "在一个 RDP 会话复制文件，切换到另一个会话粘贴" : "已启用文字双向同步");
+const clipboardInfo = ref(initialClipboardInfo);
+const clipboardAttention = ref(false);
+function setClipboardInfo(message: string, attention = false) {
+  clipboardInfo.value = message;
+  clipboardAttention.value = attention;
+}
 watch(status, (value) => emit("status-change", value), { immediate: true });
 let client: any,
+  tunnel: any,
   keyboard: any,
   timer: ReturnType<typeof setInterval>,
   observer: ResizeObserver,
@@ -368,6 +379,15 @@ function stopClipboard() {
   clipboardTransfers.clear();
 }
 let lastRemoteText: string | undefined;
+let nextTextId = 0;
+let textOfferFailed = false;
+let awaitingText: { id: string; acknowledge: (accepted: boolean) => void } | undefined;
+function textStatus(status: string) {
+  const pending = awaitingText;
+  if (!pending) return;
+  if (status === pending.id + ":ok") pending.acknowledge(true);
+  else if (status === pending.id + ":rejected") pending.acknowledge(false);
+}
 function canvasActive() {
   return props.active !== false && connected && !closed && !document.hidden &&
     document.hasFocus() && !!canvas.value?.getClientRects().length &&
@@ -397,13 +417,13 @@ function fileMessage(message: string) {
     beginFileOffer(props.sessionId);
     ++clipboardRevision;
     lastRemoteText = undefined;
-    clipboardInfo.value = "正在从远端读取文件";
+    setClipboardInfo("正在从远端读取文件");
   } else if (/^[a-f0-9]{32}$/.test(message) && offer?.source === props.sessionId) {
     finishFileOffer(props.sessionId, props.sessionId + "/" + message);
-    clipboardInfo.value = "文件已就绪，可切换到目标会话粘贴";
+    setClipboardInfo("文件已就绪，可切换到目标会话粘贴");
   } else if (message === "failed" || message === "clear") {
     clearFileOffer(props.sessionId);
-    if (message === "failed") clipboardInfo.value = "文件复制失败；每次最多 64 个普通文件、合计 256 MiB";
+    if (message === "failed") setClipboardInfo("文件复制失败；每次最多 64 个普通文件、合计 256 MiB", true);
   } else if (message === "rejected" || message === "installed:" + installWait?.token) {
     installWait?.finish(message !== "rejected");
   }
@@ -413,19 +433,19 @@ async function pasteFiles(offer: NonNullable<ReturnType<typeof fileOffer>>) {
   pastePending = true;
   const generation = pasteGeneration;
   try {
-    clipboardInfo.value = "正在等待源会话的文件";
+    setClipboardInfo("正在等待源会话的文件");
     const token = await offer.ready;
     if (!token) {
       if (offer.detecting && !fileOffer() && generation === pasteGeneration && canvasActive()) {
         if (props.clipboard) await pasteWithControl();
         else special([remotePasteKey(), 0x76]);
-      } else clipboardInfo.value = "源文件已失效，请重新复制";
+      } else setClipboardInfo("源文件已失效，请重新复制", true);
       return;
     }
     if (fileOffer() !== offer || generation !== pasteGeneration || !canvasActive()) return;
     lastRemoteText = undefined;
     if (offer.source !== props.sessionId) {
-      clipboardInfo.value = "正在准备远端粘贴";
+      setClipboardInfo("正在准备远端粘贴");
       const installed = await new Promise<boolean>((resolve) => {
         const finish = (ok: boolean) => {
           if (installWait?.finish !== finish) return;
@@ -439,49 +459,75 @@ async function pasteFiles(offer: NonNullable<ReturnType<typeof fileOffer>>) {
         sendClipboard(stream, token, () => finish(false));
       });
       if (!installed) {
-        clipboardInfo.value = "目标会话未接受文件，请重新复制并检查 Windows 剪贴板重定向策略";
+        setClipboardInfo("目标会话未接受文件，请重新复制并检查 Windows 剪贴板重定向策略", true);
         return;
       }
     }
     if (fileOffer() === offer && generation === pasteGeneration && canvasActive()) {
       release();
       special([remotePasteKey(), 0x76]);
-      clipboardInfo.value = "已在目标窗口执行文件粘贴";
+      setClipboardInfo("已在目标窗口执行文件粘贴");
     }
   } finally { pastePending = false; }
 }
+function offerText(value: string, confirm: boolean): Promise<boolean> {
+  return new Promise((resolve, reject) => {
+    nextTextId = (nextTextId + 1) >>> 0 || 1;
+    const id = nextTextId.toString(16).padStart(8, "0");
+    const stream = client.createClipboardStream(confirm ? "text/plain;fnos-id=" + id : "text/plain");
+    const finish = (accepted: boolean, error?: string) => {
+      if (awaitingText?.id === id) awaitingText = undefined;
+      clearTimeout(timeout);
+      clipboardTransfers.delete(cancel);
+      stream.onack = () => {};
+      if (error) reject(new Error(error));
+      else resolve(accepted);
+    };
+    const cancel = () => finish(false, "剪贴板发送已取消");
+    const timeout = setTimeout(() => finish(false, "剪贴板发送超时，请重试"), 10000);
+    clipboardTransfers.add(cancel);
+    if (confirm) awaitingText = { id, acknowledge: accepted => finish(accepted) };
+    sendClipboard(stream, value, error => finish(false, error), () => { if (!confirm) finish(true); });
+  });
+}
 function transferText(value: string, paste = false) {
+  const generation = pasteGeneration;
+  const stillActive = () => generation === pasteGeneration && clipboardActive() && !(props.fileClipboard && fileOffer());
   const operation = clipboardQueue.catch(() => {}).then(async () => {
-    if (!clipboardActive() || (props.fileClipboard && fileOffer())) return;
+    if (!stillActive()) return;
+    if (props.protocol === "vnc" && initialEncoding === "ISO8859-1" && /[^\u0000-\u00ff]/u.test(value)) {
+      setClipboardInfo("Latin-1 无法表示这段文字，已保留在剪贴板面板中", true);
+      return;
+    }
     const bytes = new TextEncoder().encode(value).length;
     // The gateway limits total base64 payload, including padding per 4096-byte chunk.
     const encodedBytes = Math.floor(bytes / 4096) * 5464 + Math.ceil((bytes % 4096) / 3) * 4;
     if (encodedBytes > 1 << 20) {
-      clipboardInfo.value = "文字过长，未同步；请分段复制";
+      setClipboardInfo("文字过长，未同步；请分段复制", true);
       return;
     }
-    if (value !== lastRemoteText) {
-      await new Promise<void>((resolve, reject) => {
-        const stream = client.createClipboardStream("text/plain");
-        const finish = (message?: string) => {
-          clearTimeout(timeout);
-          clipboardTransfers.delete(cancel);
-          stream.onack = () => {};
-          if (message) { stream.sendEnd(); reject(new Error(message)); }
-          else resolve();
-        };
-        const cancel = () => finish("剪贴板发送已取消");
-        const timeout = setTimeout(() => finish("剪贴板发送超时，请重试"), 10000);
-        clipboardTransfers.add(cancel);
-        sendClipboard(stream, value, finish, () => finish());
-      });
-      if (!clipboardActive()) return;
+    const confirm = props.protocol === "rdp";
+    if (value !== lastRemoteText || (confirm && paste)) {
+      lastRemoteText = undefined;
+      textOfferFailed = true;
+      // Windows can reject an offer temporarily. Retry only an explicit
+      // rejection, with a new ID, while the original desktop remains active.
+      const delays = [0, 80, 160, 320, 640, 1000];
+      let accepted = false;
+      for (const delay of delays) {
+        if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+        if (!stillActive()) return;
+        if (await offerText(value, confirm)) { accepted = true; break; }
+      }
+      if (!accepted) throw new Error("Windows 未接受此次剪贴板更新，请重试");
+      if (!stillActive()) return;
+      textOfferFailed = false;
       lastRemoteText = value;
     }
     if (paste) special([remotePasteKey(), 0x76]);
-    clipboardInfo.value = "文字已同步";
+    setClipboardInfo("文字已同步");
   });
-  clipboardQueue = operation.catch((e) => { if (!closed) clipboardInfo.value = String(e.message || e); });
+  clipboardQueue = operation.catch((e) => { if (!closed) setClipboardInfo(String(e.message || e), true); });
 }
 async function syncLocalClipboard() {
   if (!clipboardActive() || (props.fileClipboard && fileOffer())) return;
@@ -492,7 +538,9 @@ async function syncLocalClipboard() {
     text.value = value;
     transferText(value);
   } catch {
-    clipboardInfo.value = "自动读取受限；可直接在桌面粘贴，或使用面板发送";
+    if (revision === clipboardRevision && clipboardActive() && clipboardInfo.value === initialClipboardInfo) {
+      setClipboardInfo("可直接在远程桌面粘贴，或使用面板发送文字");
+    }
   }
 }
 function pasteText(event: ClipboardEvent) {
@@ -509,7 +557,7 @@ function pasteText(event: ClipboardEvent) {
   release();
   ++clipboardRevision; // Discard any older read initiated by focus.
   if (!event.clipboardData.types.includes("text/plain")) {
-    clipboardInfo.value = "仅支持文字剪贴板";
+    setClipboardInfo("仅支持文字剪贴板", true);
     return;
   }
   text.value = event.clipboardData.getData("text/plain");
@@ -525,10 +573,25 @@ async function pasteWithControl() {
     transferText(value, true);
   } catch {
     if (revision !== clipboardRevision || !clipboardActive()) return;
+    // A manual text offer may still be waiting for Windows on plain HTTP.
+    await clipboardQueue;
+    if (revision !== clipboardRevision || !clipboardActive() || textOfferFailed) return;
     // The remote clipboard may already contain text sent from the manual panel.
     special([remotePasteKey(), 0x76]);
-    clipboardInfo.value = "无法读取本机文字；已执行远端粘贴，新文字请用 Command+V 或面板发送";
+    setClipboardInfo("无法读取本机文字；已执行远端粘贴，新文字请用 Command+V 或面板发送", true);
   }
+}
+function copyRdpSelection(modifier: number) {
+  let sent = false;
+  const copied = copyTextWithEvent(() => {
+    const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
+    tunnel.sendMessage("copy-selection", id);
+    special([modifier, 0x63]);
+    sent = true;
+    return readCopiedSelection(props.sessionId, id);
+  });
+  if (!sent) special([modifier, 0x63]);
+  if (copied) setClipboardInfo("远端文字已复制到本机");
 }
 function clipboardShortcut(event: KeyboardEvent) {
   if (!canvasActive()) return;
@@ -559,26 +622,36 @@ function clipboardShortcut(event: KeyboardEvent) {
     // Allow the browser's native paste event, but keep Guacamole from sending V
     // before the clipboard stream has finished.
     event.stopImmediatePropagation();
-  } else if (event.metaKey && ["c", "x"].includes(key) &&
-      (props.protocol !== "rdp" || modifierMode.value !== "native")) {
+  } else if (!event.altKey && !event.shiftKey && ["c", "x"].includes(key)) {
+    const modifier = event.metaKey ? 0xffe7 : event.ctrlKey ? 0xffe3 : 0;
+    if (!modifier) return;
+    const mapped = mappedModifier(modifier);
+    if (!(event.metaKey && props.protocol === "vnc") && mapped !== 0xffe3) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    release();
-    special([mappedModifier(0xffe7), key.charCodeAt(0)]);
+    if (event.repeat) return;
+    if (props.protocol === "rdp" && props.clipboard && key === "c" && !navigator.clipboard?.writeText)
+      copyRdpSelection(mapped);
+    else special([mapped, key.charCodeAt(0)]);
   }
 }
 async function receiveRemoteText(value: string) {
   if (closed || !connected) return;
   ++clipboardRevision;
   text.value = value;
+  textOfferFailed = false;
   lastRemoteText = value;
   if (!clipboardActive()) { clearFileOffer(props.sessionId); return; }
   clearFileOffer();
   try {
-    await navigator.clipboard.writeText(value);
-    clipboardInfo.value = "远端文字已复制到本机";
+    if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(value);
+    else if (!copyTextWithEvent(value)) {
+      setClipboardInfo("自动写入受限；请点击“复制到本机”", true);
+      return;
+    }
+    setClipboardInfo("远端文字已复制到本机");
   } catch {
-    clipboardInfo.value = "自动写入受限；请点击“复制到本机”";
+    setClipboardInfo("自动写入受限；请点击“复制到本机”", true);
   }
 }
 function sendText() {
@@ -591,14 +664,14 @@ function sendText() {
 async function copyText() {
   try {
     await navigator.clipboard.writeText(text.value);
-    clipboardInfo.value = "已复制到本机";
+    setClipboardInfo("已复制到本机");
   } catch {
     // User-triggered fallback for HTTP and browsers without the async API.
     const field = panel.value?.querySelector<HTMLTextAreaElement>(".clipboard textarea");
     field?.focus();
     field?.select();
-    clipboardInfo.value = field && document.execCommand("copy")
-      ? "已复制到本机" : "请选中文字后复制";
+    const copied = !!field && document.execCommand("copy");
+    setClipboardInfo(copied ? "已复制到本机" : "请选中文字后复制", !copied);
   }
 }
 onMounted(async () => {
@@ -611,7 +684,7 @@ onMounted(async () => {
   try {
     const t = await api("/sessions/" + props.sessionId + "/ticket", "POST", {});
     if (closed) return;
-    const tunnel = new Guacamole.WebSocketTunnel(t.webSocketPath);
+    tunnel = new Guacamole.WebSocketTunnel(t.webSocketPath);
     client = new Guacamole.Client(tunnel);
     tunnel.onstatechange = (state: number) => {
       if (closed) return;
@@ -653,6 +726,10 @@ onMounted(async () => {
       if (connected && props.protocol === "rdp") requestRemoteSize();
     };
     client.onclipboard = (stream: any, mime: string) => {
+      if (props.protocol === "rdp" && props.clipboard && mime === "application/x-fnos-rdp-text-status") {
+        receiveClipboard(stream, textStatus);
+        return;
+      }
       if (props.fileClipboard && mime === fileClipboardMime) {
         receiveClipboard(stream, fileMessage);
         return;
@@ -739,7 +816,7 @@ onBeforeUnmount(() => {
         <div v-if="!toolbarTarget" class="desktop-identity"><Monitor v-if="!toolbarTarget" :size="18"/><strong v-if="!toolbarTarget">{{ name }}</strong><span class="status" :class="{ good: status === '已连接' }">{{ status }}</span></div>
         <div class="desktop-actions">
           <button ref="settingsButton" aria-label="会话设置" title="会话设置" :class="{ 'session-settings-active': settingsOpen }" :aria-expanded="settingsOpen" @click="toggleSettings"><Settings :size="16" aria-hidden="true"/><span v-if="!toolbarTarget">会话设置</span></button>
-          <button v-if="clipboard || fileClipboard" ref="clipboardButton" aria-label="剪贴板" :class="{ 'session-settings-active': clipboardOpen }" :title="'剪贴板 · ' + clipboardInfo" :aria-description="clipboardInfo" :aria-expanded="clipboardOpen" :aria-controls="clipboardId + '-panel'" @click="toggleClipboard"><Clipboard :size="16"/><span v-if="!toolbarTarget" class="secondary-label">剪贴板</span><span v-if="clipboardInfo.includes('受限') || clipboardInfo.includes('过长')" class="clipboard-attention" aria-hidden="true"/></button>
+          <button v-if="clipboard || fileClipboard" ref="clipboardButton" aria-label="剪贴板" :class="{ 'session-settings-active': clipboardOpen }" :title="'剪贴板 · ' + clipboardInfo" :aria-description="clipboardInfo" :aria-expanded="clipboardOpen" :aria-controls="clipboardId + '-panel'" @click="toggleClipboard"><Clipboard :size="16"/><span v-if="!toolbarTarget" class="secondary-label">剪贴板</span><span v-if="clipboardAttention" class="clipboard-attention" aria-hidden="true"/></button>
           <button v-if="!toolbarTarget" aria-label="全屏" @click="fullscreen"><Maximize :size="16"/></button>
           <button v-if="!toolbarTarget" aria-label="断开" @click="disconnect"><Unplug :size="16"/><span class="secondary-label">断开</span></button>
           <button v-if="['已断开', '连接失败', '已中断'].includes(status)" @click="emit('reconnect')">重新连接</button>
@@ -779,6 +856,10 @@ onBeforeUnmount(() => {
           </section>
           <section class="session-settings-group"><h3>剪贴板</h3>
             <label class="session-row">文本剪贴板<input class="session-wallpaper-switch" type="checkbox" role="switch" v-model="textEnabled" /></label>
+            <label v-if="protocol === 'vnc' && textEnabled" class="session-row"><span class="font-semibold text-ink">文本编码</span><AppSelect
+              v-model="clipboardEncoding" aria-label="剪贴板文本编码"
+              :options="[{ value: 'UTF-8', label: 'UTF-8' }, { value: 'ISO8859-1', label: 'Latin-1（旧服务器）' }]"
+            /></label>
             <label v-if="protocol === 'rdp'" class="session-row">跨会话文件剪贴板<input class="session-wallpaper-switch" type="checkbox" role="switch" v-model="filesEnabled" /></label>
           </section>
           <section class="session-settings-group"><h3>键盘</h3>

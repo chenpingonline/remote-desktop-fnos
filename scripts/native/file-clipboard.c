@@ -30,6 +30,7 @@ typedef struct file_clipboard {
     int format_pending, superseded;
     pthread_mutex_t target_lock;
     UINT32 sent_lists, received_lists, waiting_list;
+    UINT32 text_id;
     char waiting[99];
 } file_clipboard;
 
@@ -47,12 +48,22 @@ static void source_clear(file_clipboard* f) {
     f->index = f->position = f->requested = 0;
 }
 
-static void file_event(guac_rdp_clipboard* cb, const char* event) {
+static void clipboard_event(guac_rdp_clipboard* cb, const char* mime, const char* event) {
     guac_common_clipboard* msg = guac_common_clipboard_alloc();
-    guac_common_clipboard_reset(msg, FILE_MIME);
+    guac_common_clipboard_reset(msg, mime);
     guac_common_clipboard_append(msg, event, strlen(event));
     guac_common_clipboard_send(msg, cb->client);
     guac_common_clipboard_free(msg);
+}
+
+static void file_event(guac_rdp_clipboard* cb, const char* event) {
+    clipboard_event(cb, FILE_MIME, event);
+}
+
+static void text_list_event(guac_rdp_clipboard* cb, UINT32 id, int ok) {
+    char event[24];
+    snprintf(event, sizeof(event), "%08x:%s", id, ok ? "ok" : "rejected");
+    clipboard_event(cb, "application/x-fnos-rdp-text-status", event);
 }
 
 static const char* file_directory(guac_rdp_clipboard* cb) {
@@ -207,6 +218,15 @@ static int open_snapshot(const char* dir, const char* token, file_snapshot* s) {
         snapshot_descriptors(s, header, bytes + 4) && st.st_size == s->offsets[s->count];
 }
 
+/* The caller holds message_lock, so no later offer can have been sent. */
+static void list_send_failed(file_clipboard* f) {
+    pthread_mutex_lock(&f->target_lock);
+    f->sent_lists--;
+    f->text_id = 0;
+    *f->waiting = 0;
+    pthread_mutex_unlock(&f->target_lock);
+}
+
 static void file_install(guac_rdp_clipboard* cb, const char* token) {
     file_clipboard* f = cb->files;
     file_snapshot s = {0};
@@ -220,37 +240,54 @@ static void file_install(guac_rdp_clipboard* cb, const char* token) {
     pthread_mutex_lock(&f->target_lock);
     snapshot_close(&f->target);
     f->target = s;
+    f->text_id = 0;
     f->waiting_list = ++f->sent_lists;
     snprintf(f->waiting, sizeof(f->waiting), "%s", token);
     pthread_mutex_unlock(&f->target_lock);
     CLIPRDR_FORMAT format = { .formatId = FILE_FORMAT, .formatName = "FileGroupDescriptorW" };
     CLIPRDR_FORMAT_LIST formats = { .common.msgType = CB_FORMAT_LIST, .numFormats = 1, .formats = &format };
     UINT result = cb->cliprdr ? cb->cliprdr->ClientFormatList(cb->cliprdr, &formats) : 1;
+    if (result) list_send_failed(f);
     pthread_mutex_unlock(&rdp->message_lock);
     if (result) file_event(cb, "rejected");
 }
 
-static UINT file_list_ack(CliprdrClientContext* ctx, const CLIPRDR_FORMAT_LIST_RESPONSE* response) {
+static UINT clipboard_list_ack(CliprdrClientContext* ctx, const CLIPRDR_FORMAT_LIST_RESPONSE* response) {
     guac_rdp_clipboard* cb = ctx->custom;
     file_clipboard* f = cb->files;
     char event[110] = "";
     pthread_mutex_lock(&f->target_lock);
-    if (++f->received_lists == f->waiting_list && *f->waiting) {
+    UINT32 text_id = 0;
+    if (++f->received_lists == f->waiting_list) {
+        text_id = f->text_id;
+        f->text_id = 0;
+    }
+    if (f->received_lists == f->waiting_list && *f->waiting) {
         if (response->common.msgFlags & CB_RESPONSE_OK)
             snprintf(event, sizeof(event), "installed:%s", f->waiting);
         else strcpy(event, "rejected");
         *f->waiting = 0;
     }
     pthread_mutex_unlock(&f->target_lock);
+    if (text_id) text_list_event(cb, text_id, response->common.msgFlags & CB_RESPONSE_OK);
     if (*event) file_event(cb, event);
     return CHANNEL_RC_OK;
 }
 
-static void target_clear(file_clipboard* f, int sending_list) {
+static void target_clear(file_clipboard* f, UINT32 text_id) {
     pthread_mutex_lock(&f->target_lock);
-    if (sending_list) f->sent_lists++;
+    f->waiting_list = ++f->sent_lists;
+    f->text_id = text_id;
     snapshot_close(&f->target);
     *f->waiting = 0;
+    pthread_mutex_unlock(&f->target_lock);
+}
+
+static void target_cancel(file_clipboard* f) {
+    pthread_mutex_lock(&f->target_lock);
+    snapshot_close(&f->target);
+    *f->waiting = 0;
+    f->text_id = 0;
     pthread_mutex_unlock(&f->target_lock);
 }
 

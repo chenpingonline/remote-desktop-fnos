@@ -17,13 +17,14 @@ type User struct {
 	CSRF  string `json:"csrfToken"`
 }
 type Settings struct {
-	FileClipboard     *bool  `json:"fileClipboard,omitempty"`
-	Wallpaper         *bool  `json:"wallpaper,omitempty"`
-	Icon              string `json:"icon,omitempty"`
-	Security          string `json:"security"`
-	Clipboard         string `json:"clipboard"`
-	CertificatePolicy string `json:"certificatePolicy"`
-	AuthMode          string `json:"authMode"`
+	VNCClipboardEncoding string `json:"vncClipboardEncoding,omitempty"`
+	FileClipboard        *bool  `json:"fileClipboard,omitempty"`
+	Wallpaper            *bool  `json:"wallpaper,omitempty"`
+	Icon                 string `json:"icon,omitempty"`
+	Security             string `json:"security"`
+	Clipboard            string `json:"clipboard"`
+	CertificatePolicy    string `json:"certificatePolicy"`
+	AuthMode             string `json:"authMode"`
 }
 type Connection struct {
 	ID           string     `json:"id"`
@@ -73,6 +74,7 @@ type sessionRequest struct {
 	Ref              string  `json:"ephemeralCredentialRef"`
 }
 type Session struct {
+	copyExchange           *copyExchange
 	Wallpaper              *bool              `json:"wallpaper,omitempty"`
 	RenderMode             string             `json:"renderMode,omitempty"`
 	CertificateFingerprint string             `json:"-"`

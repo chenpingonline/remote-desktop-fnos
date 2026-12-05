@@ -32,6 +32,8 @@ WORKDIR /tmp/guacamole-server-1.6.0
 # Keep other -Werror diagnostics; allow configure to detect the real 3.x APIs.
 RUN CFLAGS="-O2 -Wno-error=deprecated-declarations" ./configure --prefix=/opt/remote-desktop --with-freerdp-plugin-dir=/opt/remote-desktop/lib/freerdp3 --disable-guacenc --disable-guaclog --without-ssh --without-telnet --without-kubernetes && grep -q '^RDP_LIBS = .*freerdp3' src/protocols/rdp/Makefile
 RUN make -C src/libguac -j4 && make -C src/libguac install && make -C src/common -j4
+COPY clipboard-unicode.patch /tmp/clipboard-unicode.patch
+RUN patch -p1 < /tmp/clipboard-unicode.patch && make -C src/common -j4
 RUN make -j4 && make install
 RUN grep -Fq 'syslog(priority, "%s", message);' src/guacd/log.c && sed -i 's/syslog(priority, "%s", message);/\/\* Host syslog disabled: owned supervisor filters stderr. \*\/ (void)priority;/' src/guacd/log.c && make -C src/guacd -j4 && make -C src/guacd install
 COPY patch-certificate-verifier.py /tmp/patch-certificate-verifier.py
@@ -47,6 +49,8 @@ RUN python3 /tmp/patch-nla-account-auth.py && make -C src/protocols/rdp -j4 && m
 COPY file-clipboard.c src/protocols/rdp/channels/file-clipboard.c
 COPY patch-file-clipboard.py /tmp/patch-file-clipboard.py
 RUN python3 /tmp/patch-file-clipboard.py && make -C src/protocols/rdp -j4 && make -C src/protocols/rdp install
+COPY vnc-clipboard-write.patch /tmp/vnc-clipboard-write.patch
+RUN patch -p1 < /tmp/vnc-clipboard-write.patch && make -C src/protocols/vnc -j4 && make -C src/protocols/vnc install
 RUN mkdir -p /out/bin /out/lib /out/licenses && cp /opt/remote-desktop/sbin/guacd /out/bin/ && cp -aL /opt/remote-desktop/lib/*.so* /out/lib/ && cp LICENSE /out/licenses/Guacamole-LICENSE && cp NOTICE /out/licenses/Guacamole-NOTICE && dpkg-query -W > /out/dependencies.tsv && \
  find /opt/remote-desktop -type f -name '*.so*' -o -name guacd | xargs ldd | awk '/=> \/(usr\/)?lib/{print $3}' | sort -u | while read lib; do case "$lib" in */libc.so.*|*/libm.so.*|*/libpthread.so.*|*/libdl.so.*|*/librt.so.*|*/ld-linux*) ;; *) cp -L "$lib" /out/lib/ ;; esac; done && \
  mkdir -p /out/licenses/debian-copyrights /out/licenses/common-licenses && \

@@ -361,6 +361,10 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if sessionID, ok := strings.CutSuffix(strings.TrimPrefix(p, "/sessions/"), "/copied-text"); r.Method == "POST" && ok && strings.HasPrefix(p, "/sessions/") && !strings.Contains(sessionID, "/") {
+		a.waitForCopiedText(w, r, u, sessionID)
+		return
+	}
 	if p == "/tunnel" {
 		if !a.originAllowed(r) {
 			fail(w, 403, "FORBIDDEN", "来源无效")
@@ -677,6 +681,12 @@ func (a *App) writeObject(w http.ResponseWriter, r *http.Request, u User, kind, 
 			if create {
 				c.Settings.Clipboard = "text"
 			}
+		}
+		if c.Protocol != "vnc" {
+			c.Settings.VNCClipboardEncoding = ""
+		} else if enc := c.Settings.VNCClipboardEncoding; enc != "" && enc != "UTF-8" && enc != "ISO8859-1" {
+			fail(w, 400, "INVALID_SETTINGS", "不支持的 VNC 剪贴板编码")
+			return
 		}
 		if create && c.Protocol == "rdp" && c.Settings.FileClipboard == nil {
 			enabled := true

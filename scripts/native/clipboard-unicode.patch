@@ -1,0 +1,114 @@
+--- a/src/common/iconv.c
++++ b/src/common/iconv.c
+@@ -73,11 +73,15 @@
+         /* Read character */
+         read_start = *input;
+         value = reader(input, in_remaining);
++        if (*input == read_start)
++            return 0;
+         in_remaining -= *input - read_start;
+ 
+         /* Write character */
+         write_start = *output;
+         writer(output, out_remaining, value);
++        if (*output == write_start)
++            return 0;
+         out_remaining -= *output - write_start;
+ 
+         /* Stop if null terminator reached */
+@@ -93,7 +97,7 @@
+ 
+ int GUAC_READ_UTF8(const char** input, int remaining) {
+ 
+-    int value;
++    int value = 0xFFFD;
+ 
+     *input += guac_utf8_read(*input, remaining, &value);
+     return value;
+@@ -102,17 +106,26 @@
+ 
+ int GUAC_READ_UTF16(const char** input, int remaining) {
+ 
+-    int value;
+-
+-    /* Bail if not enough data */
+-    if (remaining < 2)
+-        return 0;
+-
+-    /* Read two bytes as integer */
+-    value = *((uint16_t*) *input);
++    const unsigned char* bytes = (const unsigned char*) *input;
++    if (remaining < 2) {
++        *input += remaining;
++        return remaining ? 0xFFFD : 0;
++    }
++
++    int first = bytes[0] | (bytes[1] << 8);
+     *input += 2;
+-
+-    return value;
++    if (first < 0xD800 || first > 0xDFFF)
++        return first;
++
++    if (first <= 0xDBFF && remaining >= 4) {
++        int second = bytes[2] | (bytes[3] << 8);
++        if (second >= 0xDC00 && second <= 0xDFFF) {
++            *input += 2;
++            return 0x10000 + ((first - 0xD800) << 10) + second - 0xDC00;
++        }
++    }
++
++    return 0xFFFD;
+ 
+ }
+ 
+@@ -208,13 +221,26 @@
+ 
+ void GUAC_WRITE_UTF16(char** output, int remaining, int value) {
+ 
+-    /* Bail if not enough data */
+-    if (remaining < 2)
++    if (value < 0 || value > 0x10FFFF || (value >= 0xD800 && value <= 0xDFFF))
++        value = 0xFFFD;
++
++    unsigned char* bytes = (unsigned char*) *output;
++    if (value >= 0x10000) {
++        if (remaining < 4)
++            return;
++        value -= 0x10000;
++        int high = 0xD800 | (value >> 10);
++        bytes[0] = high & 0xFF;
++        bytes[1] = high >> 8;
++        bytes += 2;
++        value = 0xDC00 | (value & 0x3FF);
++    }
++    else if (remaining < 2)
+         return;
+ 
+-    /* Write two bytes as integer */
+-    *((uint16_t*) *output) = value;
+-    *output += 2;
++    bytes[0] = value & 0xFF;
++    bytes[1] = value >> 8;
++    *output = (char*) (bytes + 2);
+ 
+ }
+ 
+--- a/src/protocols/rdp/channels/cliprdr.c
++++ b/src/protocols/rdp/channels/cliprdr.c
+@@ -401,8 +401,13 @@
+      * requested */
+     BYTE* start = (BYTE*) output;
+     guac_iconv_read* local_reader = settings->normalize_clipboard ? GUAC_READ_UTF8_NORMALIZED : GUAC_READ_UTF8;
+-    guac_iconv(local_reader, &input, clipboard->clipboard->length,
+-            remote_writer, &output, GUAC_COMMON_CLIPBOARD_MAX_LENGTH);
++    /* CLIPRDR text includes a terminator even when the browser sends none. */
++    int terminator_size = format_data_request->requestedFormatId == CF_UNICODETEXT ? 2 : 1;
++    if (!guac_iconv(local_reader, &input, clipboard->clipboard->length,
++            remote_writer, &output, GUAC_COMMON_CLIPBOARD_MAX_LENGTH - terminator_size)) {
++        memset(output, 0, terminator_size);
++        output += terminator_size;
++    }
+ 
+     CLIPRDR_FORMAT_DATA_RESPONSE data_response = {
+         .requestedFormatData = (BYTE*) start,

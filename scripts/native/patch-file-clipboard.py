@@ -25,7 +25,7 @@ replace(c, ".generalFlags = CB_USE_LONG_FORMAT_NAMES", ".generalFlags = CB_USE_L
 replace(c, "    /* Prefer Unicode (in this case, UTF-16) */", '''
     if (file_directory(clipboard)) {
         file_clipboard* f = clipboard->files;
-        target_clear(f, 0);
+        target_cancel(f);
         int had_files = f->source_path || f->file_format;
         source_clear(f);
         f->file_format = 0;
@@ -85,8 +85,8 @@ replace(c, "    /* Ignore received data if copy has been disabled */", '''
 replace(c, "    cliprdr->MonitorReady =", '''    if (file_directory(clipboard)) {
         cliprdr->ServerFileContentsRequest = file_requested;
         cliprdr->ServerFileContentsResponse = file_received;
-        cliprdr->ServerFormatListResponse = file_list_ack;
     }
+    cliprdr->ServerFormatListResponse = clipboard_list_ack;
     cliprdr->MonitorReady =''')
 replace(c, "    clipboard->client = client;", '''    clipboard->files = guac_mem_zalloc(sizeof(file_clipboard));
     pthread_mutex_init(&clipboard->files->target_lock, NULL);
@@ -100,8 +100,42 @@ replace(c, "    /* Handle any future \"blob\" and \"end\" instructions", '''    
         if (file_directory(clipboard)) stream->blob_handler = file_token_blob;
         return 0;
     }
-    if (rdp_client->settings->disable_paste || strcmp(mimetype, "text/plain")) return 0;
+    if (rdp_client->settings->disable_paste) return 0;
+    UINT32 text_id = 0;
+    if (strcmp(mimetype, "text/plain")) {
+        const char* prefix = "text/plain;fnos-id=";
+        if (strncmp(mimetype, prefix, strlen(prefix))) return 0;
+        const char* id = mimetype + strlen(prefix);
+        if (strlen(id) != 8 || strspn(id, "0123456789abcdef") != 8) return 0;
+        text_id = strtoul(id, NULL, 16);
+        if (!text_id) return 0;
+    }
+    stream->data = (void*)(uintptr_t)text_id;
 
     /* Handle any future "blob" and "end" instructions''')
 
-replace(c, "    int retval = cliprdr->ClientFormatList(", "    if (file_directory(clipboard)) target_clear(clipboard->files, 1);\n    int retval = cliprdr->ClientFormatList(")
+# The initial format list, legacy text, tagged text and files share one ordered
+# CLIPRDR response sequence. Only tagged transfers report back to the browser.
+replace(c, "send_format_list(CliprdrClientContext* cliprdr)", "send_format_list(CliprdrClientContext* cliprdr, UINT32 text_id)")
+replace(c, "send_format_list(cliprdr);", "send_format_list(cliprdr, 0);")
+replace(c, "    int retval = cliprdr->ClientFormatList(cliprdr, &format_list);", """
+    file_clipboard* f = clipboard->files;
+    target_clear(f, text_id);
+    int retval = cliprdr->ClientFormatList(cliprdr, &format_list);
+    if (retval) list_send_failed(f);""")
+replace(c, "guac_rdp_cliprdr_send_format_list(clipboard->cliprdr);", """
+        UINT32 id = (UINT32)(uintptr_t)stream->data;
+        if (guac_rdp_cliprdr_send_format_list(clipboard->cliprdr, id) && id)
+            text_list_event(clipboard, id, 0);""")
+replace(c, "    else\n        guac_client_log(client, GUAC_LOG_DEBUG, \"Clipboard data has been \"", '''    else if (stream->data)
+        text_list_event(clipboard, (UINT32)(uintptr_t)stream->data, 0);
+    else
+        guac_client_log(client, GUAC_LOG_DEBUG, "Clipboard data has been "''')
+# Late inbound FormatDataResponse must never replace text offered to Windows.
+replace(c, """        guac_common_clipboard_reset(clipboard->clipboard, "text/plain");
+        guac_common_clipboard_append(clipboard->clipboard, received_data, length);
+        guac_common_clipboard_send(clipboard->clipboard, client);""", """        guac_common_clipboard* incoming = guac_common_clipboard_alloc();
+        guac_common_clipboard_reset(incoming, "text/plain");
+        guac_common_clipboard_append(incoming, received_data, length);
+        guac_common_clipboard_send(incoming, client);
+        guac_common_clipboard_free(incoming);""")

@@ -15,7 +15,7 @@ static UINT32 expected_length;
 static BYTE descriptors[4 + 2 * DESCRIPTOR_SIZE];
 
 void observe_message(guac_common_clipboard* msg, guac_client* client) {
-    assert(!strcmp(msg->mimetype, FILE_MIME));
+    assert(!strcmp(msg->mimetype, FILE_MIME) || !strcmp(msg->mimetype, "application/x-fnos-rdp-text-status"));
     assert((size_t)msg->length < sizeof(message));
     memcpy(message, msg->buffer, msg->length);
     message[msg->length] = 0;
@@ -118,7 +118,7 @@ int main(void) {
     b.settings.file_clipboard_path = dst;
     file_install(b.rdp.clipboard, token);
     CLIPRDR_FORMAT_LIST_RESPONSE ack = { .common.msgFlags = CB_RESPONSE_OK };
-    file_list_ack(&b.ctx, &ack);
+    clipboard_list_ack(&b.ctx, &ack);
     assert(!strncmp(message, "installed:", 10) && !strcmp(message + 10, token));
     CLIPRDR_FORMAT_DATA_REQUEST get = { .requestedFormatId = FILE_FORMAT };
     assert(!guac_rdp_cliprdr_format_data_request(&b.ctx, &get));
@@ -138,6 +138,24 @@ int main(void) {
     assert(!file_requested(&b.ctx, &req));
     req.listIndex = 2; expected = NULL; expected_length = 0;
     assert(!file_requested(&b.ctx, &req));
+    /* Monitor-ready and abandoned text offers must not acknowledge a later
+     * paste. This channel must also work with file redirection disabled. */
+    b.settings.file_clipboard_path = NULL;
+    file_clipboard* f = b.rdp.clipboard->files;
+    message[0] = 0;
+    target_clear(f, 0);
+    target_clear(f, 1);
+    target_clear(f, 2);
+    clipboard_list_ack(&b.ctx, &ack);
+    clipboard_list_ack(&b.ctx, &ack);
+    assert(!*message);
+    clipboard_list_ack(&b.ctx, &ack);
+    assert(!strcmp(message, "00000002:ok"));
+    target_clear(f, 3);
+    ack.common.msgFlags = CB_RESPONSE_FAIL;
+    clipboard_list_ack(&b.ctx, &ack);
+    assert(!strcmp(message, "00000003:rejected"));
+
     guac_rdp_clipboard_free(a.rdp.clipboard);
     guac_rdp_clipboard_free(b.rdp.clipboard);
     assert(!rmdir(src) && !rmdir(dst) && !rmdir(root));

@@ -44,3 +44,25 @@ export function receiveClipboard(stream: any, onText: (s: string) => void) {
     }
   };
 }
+
+// The remote selection arrives asynchronously, after the original shortcut.
+// Use the browser's copy event on HTTP without moving focus off the RDP canvas.
+export function copyTextWithEvent(source: string | (() => string | undefined)): boolean {
+  let supplied = false;
+  const copy = (event: ClipboardEvent) => {
+    if (!event.clipboardData) return;
+    const value = typeof source === "string" ? source : source();
+    if (value === undefined) return;
+    event.clipboardData.setData("text/plain", value);
+    event.preventDefault();
+    supplied = true;
+  };
+  document.addEventListener("copy", copy, true);
+  try {
+    return document.execCommand("copy") && supplied;
+  } catch {
+    return false;
+  } finally {
+    document.removeEventListener("copy", copy, true);
+  }
+}

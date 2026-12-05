@@ -113,6 +113,73 @@ try:
             print('FULL RDP AUTH + LIVE IMAGE PASS',params['security'],'gfx disabled',params.get('disable-gfx','false'),'seconds',round(time.monotonic()-started,2),dict(seen),flush=True)
             break
     else:raise RuntimeError('no image '+str(dict(seen)))
+    if not shadow:
+        # Read and write the desktop selection across the actual CLIPRDR channel.
+        selection = ['xclip', '-selection', 'clipboard', '-target', 'UTF8_STRING']
+        desktop_env = dict(os.environ, DISPLAY=':10', XAUTHORITY='/home/rdpqa/.Xauthority')
+        # XRDP 0.9.x converts each UTF-16 code unit independently. XRDP 0.10+
+        # in the unicode fixture supports supplementary characters end to end.
+        supplementary = os.environ.get('QA_UNICODE_XRDP') == '1'
+        sample = ('中文' + ('𠮷😀 👩‍💻' if supplementary else '') + r' \u4e2d').encode()
+        for _ in range(20):
+            send('clipboard', '9', 'text/plain')
+            send('blob', '9', base64.b64encode(sample).decode())
+            send('end', '9')
+            time.sleep(.25)
+            try:
+                result = subprocess.run(selection + ['-out'], env=desktop_env,
+                                        capture_output=True, timeout=2)
+            except subprocess.TimeoutExpired:
+                continue
+            if result.returncode == 0 and result.stdout == sample:
+                break
+        else:
+            raise AssertionError('Unicode text did not reach the XRDP clipboard')
+        # Announce each new value once. Read the actual selection immediately
+        # after the matching server acknowledgement, with no sleeps or retries.
+        for index in range(1, 11):
+            tag = f'{index:08x}'
+            latest = f'{index:02d} '.encode() + sample
+            send('clipboard', '9', 'text/plain;fnos-id=' + tag)
+            send('blob', '9', base64.b64encode(latest).decode())
+            send('end', '9')
+            status_stream = None
+            status = bytearray()
+            while True:
+                msg = read()
+                if msg[0] == 'sync':
+                    send('sync', msg[1])
+                elif msg[0] == 'clipboard' and msg[2] == 'application/x-fnos-rdp-text-status':
+                    status_stream = msg[1]
+                elif msg[0] == 'blob' and msg[1] == status_stream:
+                    status.extend(base64.b64decode(msg[2]))
+                elif msg[0] == 'end' and msg[1] == status_stream:
+                    assert status.decode() == tag + ':ok', status
+                    break
+            result = subprocess.run(selection + ['-out'], env=desktop_env,
+                                    capture_output=True, check=True, timeout=3)
+            assert result.stdout == latest, (index, result.stdout)
+        print('10 consecutive confirmed text offers matched the remote clipboard', flush=True)
+        reply = ('从远端返回' + ('𠀀🚀' if supplementary else '')).encode()
+        subprocess.run(selection + ['-in'], input=reply, env=desktop_env,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+        stream = None
+        received = bytearray()
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            msg = read()
+            if msg[0] == 'sync':
+                send('sync', msg[1])
+            elif msg[0] == 'clipboard' and msg[2] == 'text/plain':
+                stream = msg[1]
+                received.clear()
+            elif msg[0] == 'blob' and msg[1] == stream:
+                received.extend(base64.b64decode(msg[2]))
+            elif msg[0] == 'end' and msg[1] == stream and received == reply:
+                break
+        else:
+            raise AssertionError('Unicode text did not return from the XRDP clipboard')
+        print('XRDP clipboard passed in both directions, supplementary characters:', supplementary, flush=True)
     c.close()
 except BaseException:
     for path in root.glob('*.log'):

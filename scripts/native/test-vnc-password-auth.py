@@ -2,12 +2,14 @@
 """Real packaged guacd/LibVNCClient against synthetic RFB servers; no NAS/passwords.
 Run inside remote-desktop-native:1.6.0, mounting this script read-only.
 """
+import base64
 import os
 import socket
 import struct
 import subprocess
 import threading
 import tempfile
+import time
 import sys
 
 
@@ -52,10 +54,16 @@ def connect_engine(timeout):
         raise
 
 
-def check(schemes, expected_scheme, password='synthetic-only', version='003.008'):
+def check(schemes, expected_scheme, password='synthetic-only', version='003.008', clipboard_encoding=None):
     listener = socket.socket()
     listener.bind(('127.0.0.1', 0))
     listener.listen()
+    if clipboard_encoding == 'UTF-8':
+        outbound, inbound = '中文𠮷😀', '远端🦊'
+        codec = 'utf-8'
+    elif clipboard_encoding == 'ISO8859-1':
+        outbound, inbound = 'café', 'déjà vu'
+        codec = 'latin-1'
     selected = []
     failures = []
     finished = threading.Event()
@@ -94,6 +102,12 @@ def check(schemes, expected_scheme, password='synthetic-only', version='003.008'
                     elif opcode == 3:
                         exact(conn, 9)
                         conn.sendall(struct.pack('!BBHHHHHi', 0, 0, 1, 0, 0, 64, 48, 0) + b'\x30\x60\x90\x00' * (64 * 48))
+                    elif opcode == 6 and clipboard_encoding:
+                        length = struct.unpack('!xxxI', exact(conn, 7))[0]
+                        payload = exact(conn, length)
+                        assert payload == outbound.encode(codec), (clipboard_encoding, payload)
+                        payload = inbound.encode(codec)
+                        conn.sendall(struct.pack('!BxxxI', 3, len(payload)) + payload)
                     elif opcode == 4:
                         exact(conn, 7)
                     elif opcode == 5:
@@ -117,6 +131,8 @@ def check(schemes, expected_scheme, password='synthetic-only', version='003.008'
         for parts in [('size', '800', '600', '96'), ('audio',), ('video',), ('image', 'image/png', 'image/jpeg'), ('timezone', 'UTC')]:
             conn.sendall(encode(*parts))
         values = {'hostname': '127.0.0.1', 'port': str(listener.getsockname()[1]), 'password': password}
+        if clipboard_encoding:
+            values['clipboard-encoding'] = clipboard_encoding
         conn.sendall(encode('connect', *(name if name.startswith('VERSION_') else values.get(name, '') for name in args[1:])))
         size_seen = False
         while True:
@@ -130,6 +146,28 @@ def check(schemes, expected_scheme, password='synthetic-only', version='003.008'
             if parts[0] == 'sync':
                 assert expected_scheme is not None and size_seen, parts
                 break
+        if clipboard_encoding:
+            conn.sendall(encode('clipboard', '1', 'text/plain')
+                         + encode('blob', '1', base64.b64encode(outbound.encode()).decode())
+                         + encode('end', '1'))
+            stream = None
+            received = bytearray()
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                parts = read_instruction(conn)
+                assert parts[0] not in ('error', 'disconnect'), (parts, failures)
+                if parts[0] == 'sync':
+                    conn.sendall(encode('sync', parts[1]))
+                elif parts[0] == 'clipboard' and parts[2] == 'text/plain':
+                    stream = parts[1]
+                elif parts[0] == 'blob' and parts[1] == stream:
+                    received.extend(base64.b64decode(parts[2]))
+                elif parts[0] == 'end' and parts[1] == stream:
+                    assert received.decode() == inbound
+                    break
+            else:
+                raise AssertionError(f'No clipboard reply for {clipboard_encoding}')
+            print('RFB clipboard round trip:', clipboard_encoding)
         conn.sendall(encode('disconnect'))
     assert finished.wait(10), 'RFB fixture did not finish'
     assert not failures, failures
@@ -144,7 +182,6 @@ engine_socket = os.path.join(runtime.name, 'guacd.sock') if '--unix' in sys.argv
 bind_args = ['-b', engine_socket] if engine_socket else ['-b', '127.0.0.1', '-l', '14829']
 process = subprocess.Popen(['/out/bin/guacd', '-f', *bind_args], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 try:
-    import time
     for _ in range(100):
         try:
             with connect_engine(.1):
@@ -152,7 +189,8 @@ try:
         except OSError:
             time.sleep(.05)
     check([30, 2], 2, version='003.889')
-    check([2], 2)
+    check([2], 2, clipboard_encoding='UTF-8')
+    check([2], 2, clipboard_encoding='ISO8859-1')
     check([30], None)
     check([1], 1, password='')
     check([2, 1], 1, password='')

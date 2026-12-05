@@ -188,6 +188,19 @@ func (a *App) sessionAPI(w http.ResponseWriter, r *http.Request, u User, id stri
 }
 
 // Dynamic resize uses the same framebuffer limits as session creation.
+// Each RDP text offer carries a browser-generated ID so a late CLIPRDR
+// response cannot authorize a newer paste after a timeout.
+func validTextClipboard(protocol, mime string) bool {
+	if mime == "text/plain" {
+		return true
+	}
+	id, tagged := strings.CutPrefix(mime, "text/plain;fnos-id=")
+	if protocol != "rdp" || !tagged || len(id) != 8 || id == "00000000" {
+		return false
+	}
+	return strings.Trim(id, "0123456789abcdef") == ""
+}
+
 func validDisplayResize(parts []string) bool {
 	if len(parts) != 3 {
 		return false
@@ -221,6 +234,10 @@ func params(s *Session) map[string]string {
 		p["cert-fingerprints"] = "sha256:" + s.CertificateFingerprint
 	}
 	if s.Config.Protocol == "vnc" {
+		p["clipboard-encoding"] = "UTF-8"
+		if s.Config.Settings.VNCClipboardEncoding == "ISO8859-1" {
+			p["clipboard-encoding"] = "ISO8859-1"
+		}
 		delete(p, "username")
 		delete(p, "domain")
 		p["force-lossless"] = "false"
@@ -319,6 +336,11 @@ func (a *App) tunnel(w http.ResponseWriter, r *http.Request, u User) {
 		ws.CloseNow()
 		return
 	}
+	var copies *copyExchange
+	if s.Config.Protocol == "rdp" && s.Config.Settings.Clipboard == "text" {
+		copies = &copyExchange{}
+		s.copyExchange = copies
+	}
 	s.WS = ws
 	a.mu.Unlock()
 	finish := func(reason string) {
@@ -361,6 +383,7 @@ func (a *App) tunnel(w http.ResponseWriter, r *http.Request, u User) {
 	up.SetDeadline(time.Time{})
 	errs := make(chan string, 2)
 	go func() {
+		var incomingCopy copyStream
 		seenDisplay := false
 		for {
 			up.SetReadDeadline(time.Now().Add(45 * time.Second))
@@ -368,6 +391,9 @@ func (a *App) tunnel(w http.ResponseWriter, r *http.Request, u User) {
 			if e != nil {
 				errs <- "UPSTREAM_DISCONNECTED"
 				return
+			}
+			if copies != nil {
+				incomingCopy.observe(copies, parts)
 			}
 			if parts[0] == "size" && len(parts) == 4 && parts[1] == "0" {
 				width, _ := strconv.Atoi(parts[2])
@@ -433,6 +459,13 @@ func (a *App) tunnel(w http.ResponseWriter, r *http.Request, u User) {
 					continue
 				}
 				switch op {
+				case "copy-selection":
+					if copies == nil || len(parts) != 2 || !validCopyID(parts[1]) {
+						errs <- "PROTOCOL_ERROR"
+						return
+					}
+					copies.join(parts[1], true)
+					continue
 				case "size":
 					if s.Config.Protocol != "rdp" || !validDisplayResize(parts) {
 						errs <- "PROTOCOL_ERROR"
@@ -445,7 +478,7 @@ func (a *App) tunnel(w http.ResponseWriter, r *http.Request, u User) {
 					a.mu.Unlock()
 				case "clipboard":
 					if len(parts) != 3 || len(remaining) >= 4 ||
-						!((s.Config.Settings.Clipboard == "text" && parts[2] == "text/plain") ||
+						!((s.Config.Settings.Clipboard == "text" && validTextClipboard(s.Config.Protocol, parts[2])) ||
 							(fileClipboard && parts[2] == "application/x-fnos-rdp-files")) {
 						errs <- "PROTOCOL_ERROR"
 						return

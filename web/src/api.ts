@@ -24,6 +24,18 @@ function originHeaders() {
       typeof window !== "undefined" ? window.location.origin : "",
   };
 }
+// A native copy event only accepts data before its handler returns. For the
+// HTTP entry point, collect this specific WebSocket copy during that event.
+export function readCopiedSelection(session: string, id: string): string | undefined {
+  const xhr = new XMLHttpRequest();
+  xhr.open("POST", base + "/sessions/" + encodeURIComponent(session) + "/copied-text", false);
+  xhr.setRequestHeader("X-Remote-Desktop-Origin", window.location.origin);
+  xhr.setRequestHeader("X-CSRF-Token", csrf);
+  xhr.setRequestHeader("X-Clipboard-Copy", id);
+  xhr.send();
+  return xhr.status === 200 ? xhr.responseText : undefined;
+}
+
 async function renewCSRF(expectedIdentity: string) {
   if (!renewing) {
     renewing = (async () => {

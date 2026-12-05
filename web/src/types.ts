@@ -33,6 +33,7 @@ export interface Connection {
     security: string;
     clipboard: string;
     fileClipboard?: boolean;
+    vncClipboardEncoding?: string;
     certificatePolicy: string;
     authMode: string;
   };

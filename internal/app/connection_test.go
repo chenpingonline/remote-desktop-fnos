@@ -162,3 +162,17 @@ func TestNewConnectionClipboardDefaults(t *testing.T) {
 		}
 	}
 }
+
+func TestClipboardEncodingByProtocol(t *testing.T) {
+	for _, tc := range []struct{ protocol, encoding, want string }{
+		{"vnc", "", "UTF-8"},
+		{"vnc", "UTF-8", "UTF-8"},
+		{"vnc", "ISO8859-1", "ISO8859-1"},
+		{"rdp", "", ""},
+	} {
+		s := Session{Config: Connection{Protocol: tc.protocol, Settings: Settings{VNCClipboardEncoding: tc.encoding}}}
+		if got := params(&s)["clipboard-encoding"]; got != tc.want {
+			t.Errorf("%s with encoding %q: got %q, want %q", tc.protocol, tc.encoding, got, tc.want)
+		}
+	}
+}

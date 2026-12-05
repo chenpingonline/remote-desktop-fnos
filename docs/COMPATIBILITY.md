@@ -65,9 +65,11 @@ RD_DISPLAY_QA=1 npx playwright test display-resize.spec.ts
 
 新连接默认启用文本剪贴板。在远程页面的“会话设置 → 剪贴板”中可以调整，点击“重新连接并应用”后生效。聚焦远程桌面或从其他应用返回时尝试读取本机文字并发送；直接在画布按 Ctrl+V / Command+V 或 Shift+Insert 时，通过浏览器 paste 事件取得文字，完成 Guacamole 剪贴板传输后再向远端发送粘贴快捷键。RDP 使用 Ctrl+V，Mac VNC 使用 Command+V。在 Mac 本机使用 Command+C/X 操作 RDP 时转换为远端 Ctrl+C/X。
 
+VNC 默认按 UTF-8 收发剪贴板文字。若服务端使用传统 RFB Latin-1，在“会话设置 → 剪贴板 → 文本编码”中选择“Latin-1（旧服务器）”，重新连接后对该连接生效。仅支持 Latin-1 的服务端无法通过此模式传输中文。RDP 的 Unicode 文本剪贴板支持生僻汉字和 emoji。
+
 当前正在操作的远程画布收到远端复制文字时，尝试写入本机系统剪贴板。隐藏、后台、失去焦点的会话不自动改写系统剪贴板，收到的文字仍保留在对应会话的面板中。读取失败、写入失败和超长文字状态显示在“剪贴板”按钮提示和面板内，不新增页面横幅。面板保留“发送到远端”和“复制到本机”；不支持自动写入时，可点击后者或选中文字手动复制。
 
-自动系统剪贴板依赖浏览器安全上下文、站点剪贴板权限，以及内嵌宿主的权限策略。HTTPS 生产入口更适合启用自动同步；普通 HTTP 下仍可尝试浏览器原生粘贴事件和手动面板。Safari/Firefox 可能要求每次用户手势，不能承诺所有浏览器都无提示同步。参考 [Clipboard API](https://developer.mozilla.org/en-US/docs/Web/API/Clipboard_API)。仅处理 text/plain，不处理图片、文件或富文本。发送前按网关 base64 总载荷上限检查，超长文字保留在面板并提示分段复制，不发送导致连接断开的指令。
+自动系统剪贴板依赖浏览器安全上下文、站点剪贴板权限，以及内嵌宿主的权限策略。HTTPS 生产入口更适合启用自动同步；普通 HTTP 下，聚焦的画布通过浏览器原生复制事件写入远端返回的文字；若浏览器拒绝写入，可在面板中点击“复制到本机”。Safari/Firefox 可能要求每次用户手势，不能承诺所有浏览器都无提示同步。参考 [Clipboard API](https://developer.mozilla.org/en-US/docs/Web/API/Clipboard_API)。仅处理 text/plain，不处理图片、文件或富文本。发送前按网关 base64 总载荷上限检查，超长文字保留在面板并提示分段复制，不发送导致连接断开的指令。
 
 本地验证：运行 Vite 15173 后，在 web 目录执行 `RD_DISPLAY_QA=1 npx playwright test clipboard-sync.spec.ts`。测试覆盖真实浏览器系统剪贴板读写、原生粘贴顺序、权限拒绝、手动发送、禁用隔离、后台隔离、VNC 快捷键和超长文字保护。远端使用模拟 Guacamole 协议，不能代替真实 Windows/Mac 兼容性验收。
 
