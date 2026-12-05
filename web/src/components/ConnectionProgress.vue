@@ -151,15 +151,15 @@ const steps = computed(() => [
   background:
     radial-gradient(
       circle at 50% 36%,
-      rgba(215, 251, 98, 0.08),
-      transparent 28%
+      color-mix(in srgb, var(--accent) 12%, transparent),
+      transparent 30%
     ),
     radial-gradient(
       circle at 75% 75%,
-      rgba(99, 114, 90, 0.14),
-      transparent 35%
+      color-mix(in srgb, var(--accent-deep) 14%, transparent),
+      transparent 38%
     ),
-    #080b09;
+    #0b0e12;
 }
 
 .connect__grid {
@@ -216,7 +216,7 @@ const steps = computed(() => [
 .connect__ring {
   position: absolute;
   inset: 0;
-  border: 1px solid rgba(215, 251, 98, 0.16);
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
   border-radius: 50%;
   animation: ring-pulse 2.8s ease-out infinite;
 }
@@ -243,11 +243,11 @@ const steps = computed(() => [
   place-items: center;
   width: 70px;
   height: 70px;
-  border: 1px solid rgba(215, 251, 98, 0.25);
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
   border-radius: 22px;
-  background: linear-gradient(145deg, #20291c, #111610);
+  background: linear-gradient(145deg, color-mix(in srgb, var(--accent) 12%, #171c22), #101419);
   color: var(--accent);
-  box-shadow: 0 0 50px rgba(215, 251, 98, 0.1);
+  box-shadow: 0 0 50px color-mix(in srgb, var(--accent) 16%, transparent);
 }
 
 .connect__eyebrow {
@@ -316,8 +316,8 @@ const steps = computed(() => [
 }
 
 .connect__step.is-done .connect__check {
-  border-color: rgba(215, 251, 98, 0.25);
-  background: rgba(215, 251, 98, 0.1);
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
   color: var(--accent);
 }
 
@@ -354,7 +354,7 @@ const steps = computed(() => [
 .connect__spinner {
   width: 12px;
   height: 12px;
-  border: 1.5px solid rgba(215, 251, 98, 0.2);
+  border: 1.5px solid color-mix(in srgb, var(--accent) 24%, transparent);
   border-top-color: var(--accent);
   border-radius: 50%;
   animation: spin 0.8s linear infinite;

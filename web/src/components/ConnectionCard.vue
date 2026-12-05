@@ -51,6 +51,23 @@ async function probe() {
   }
 }
 const copied = ref(false);
+const waking = ref(false);
+
+async function wake() {
+  if (!props.wol || waking.value) return;
+  waking.value = true;
+  try {
+    await wakeWolEntry(props.wol);
+  } finally {
+    waking.value = false;
+  }
+}
+
+function handleCardDblClick(event: MouseEvent) {
+  const target = event.target as HTMLElement | null;
+  if (target?.closest("button, a, input, [role='menuitem'], .select-text")) return;
+  emit("connect", props.connection);
+}
 
 const statusLabel = computed(() =>
   probing.value ? "检测中…" : connectionStatusLabel(props.connection.status),
@@ -89,7 +106,8 @@ function handleCommand(command: string) {
 
 <template>
   <article
-    class="connection-card group relative flex min-h-[188px] flex-col rounded-2xl border border-line bg-surface p-3.5 device-card-motion shadow-card"
+    class="connection-card group relative flex min-h-[192px] cursor-pointer flex-col rounded-2xl border border-line bg-surface p-3.5 device-card-motion shadow-card"
+    @dblclick="handleCardDblClick"
   >
     <div class="flex items-start gap-2.5">
       <DeviceIcon :icon="connection.settings?.icon" :os="connection.os" :size="38" />
@@ -108,8 +126,8 @@ function handleCommand(command: string) {
             aria-label="复制主机地址"
             @click.stop="copyHost"
           >
-            <Check v-if="copied" :size="11" />
-            <Copy v-else :size="11" />
+            <Check v-if="copied" :size="12" />
+            <Copy v-else :size="12" />
           </button>
         </div>
       </div>
@@ -191,13 +209,13 @@ function handleCommand(command: string) {
       <span>{{ connection.osVersion || connection.os }}</span>
     </div>
 
-    <div class="mt-2 flex min-h-[21px] flex-wrap items-center gap-1">
+    <div class="mt-2 flex min-h-[22px] flex-wrap items-center gap-1.5">
       <span
         v-if="group"
-        class="inline-flex h-[21px] items-center gap-1.5 rounded-md bg-soft px-1.5 text-ui-10.5 font-semibold text-muted"
+        class="inline-flex h-[22px] items-center gap-1.5 rounded-md bg-soft px-2 text-ui-10.5 font-semibold text-muted"
       >
         <span
-          class="h-1 w-1 rounded-full"
+          class="h-1.5 w-1.5 rounded-full"
           :style="{ background: group.color }"
         ></span
         >{{ group.name }}
@@ -205,12 +223,12 @@ function handleCommand(command: string) {
       <span
         v-for="tag in (connection.tags || []).slice(0, 2)"
         :key="tag"
-        class="inline-flex h-[21px] items-center rounded-md bg-soft px-1.5 text-ui-11 font-semibold text-faint"
+        class="inline-flex h-[22px] items-center rounded-md bg-soft px-2 text-ui-11 font-semibold text-faint"
         >{{ tag }}</span
       >
       <span
         v-if="(connection.tags || []).length > 2"
-        class="inline-flex h-[21px] items-center rounded-md bg-soft px-1.5 text-ui-11 font-semibold text-faint"
+        class="inline-flex h-[22px] items-center rounded-md bg-soft px-2 text-ui-11 font-semibold text-faint"
         >+{{ connection.tags.length - 2 }}</span
       >
     </div>
@@ -250,18 +268,19 @@ function handleCommand(command: string) {
         >
         <template v-if="wol">
           <el-tooltip :show-arrow="false"
-            content="通过网络唤醒开机"
+            :content="waking ? '正在发送唤醒包…' : '通过网络唤醒开机'"
             placement="top"
             :show-after="300"
           >
             <button
               type="button"
-              class="grid h-10 w-10 place-items-center rounded-md border border-line bg-surface text-faint transition hover:border-line-strong hover:bg-soft hover:text-ink disabled:cursor-not-allowed disabled:opacity-35 sm:h-[27px] sm:w-[27px]"
-              :disabled="connection.status === 'online'"
+              class="grid h-10 w-10 place-items-center rounded-md border border-line bg-surface text-faint transition hover:border-line-strong hover:bg-soft hover:text-ink disabled:cursor-not-allowed disabled:opacity-35 sm:h-[28px] sm:w-[28px]"
+              :disabled="connection.status === 'online' || waking"
+              :aria-busy="waking"
               aria-label="通过网络唤醒开机"
-              @click.stop="wakeWolEntry(wol)"
+              @click.stop="wake"
             >
-              <Power :size="13" />
+              <Power :size="13" :class="{ 'animate-pulse': waking }" />
             </button>
           </el-tooltip>
 
@@ -269,7 +288,7 @@ function handleCommand(command: string) {
       </div>
       <button
         type="button"
-        class="connection-action inline-flex h-10 items-center rounded-lg px-2.5 text-ui-11 font-semibold sm:h-[27px]"
+        class="connection-action inline-flex h-10 items-center rounded-lg px-3 text-ui-11 font-semibold sm:h-[28px]"
         :data-status="connection.status"
         @click="emit('connect', connection)"
       >

@@ -8,6 +8,7 @@ import {
   FolderCog,
   LayoutGrid,
   List,
+  Monitor,
   Pencil,
   Plus,
   Search,
@@ -83,7 +84,12 @@ async function refreshConnections(reload = true) {
 }
 const activeGroup = ref("all");
 const statusFilter = ref("all");
-const viewMode = ref<"grid" | "list">("grid");
+const viewMode = computed<"grid" | "list">({
+  get: () => (state.settings.connectionViewMode === "list" ? "list" : "grid"),
+  set: (value) => {
+    state.settings.connectionViewMode = value;
+  },
+});
 const preparationOpen = ref(false);
 const formOpen = ref(false);
 const editingConnection = ref<Connection | null>(null);
@@ -129,10 +135,13 @@ const groupTabs = computed(() => {
 });
 
 // Keep the active group visible while reserving room for the overflow menu.
+const MAX_VISIBLE_GROUP_TABS = 6;
 const visibleGroupTabs = computed(() => {
-  const tabs = groupTabs.value.slice(0, 3);
+  const tabs = groupTabs.value.slice(0, MAX_VISIBLE_GROUP_TABS);
   const selected = groupTabs.value.find((tab) => tab.id === activeGroup.value);
-  if (selected && !tabs.some((tab) => tab.id === selected.id)) tabs[2] = selected;
+  if (selected && !tabs.some((tab) => tab.id === selected.id)) {
+    tabs[MAX_VISIBLE_GROUP_TABS - 1] = selected;
+  }
   return tabs;
 });
 const overflowGroupTabs = computed(() => groupTabs.value.filter(
@@ -506,7 +515,7 @@ async function probe(row: Connection) {
       </div>
 
       <div v-else class="panel overflow-hidden">
-        <el-table :data="filteredConnections">
+        <el-table :data="filteredConnections" @row-dblclick="(row: Connection) => launchRemote(row)">
           <el-table-column label="设备" min-width="170">
             <template #default="{ row }: { row: Connection }">
               <div class="flex items-center gap-2.5">
@@ -623,6 +632,28 @@ async function probe(row: Connection) {
         </el-table>
       </div>
     </template>
+
+    <div
+      v-else-if="!state.connections.length"
+      class="panel flex flex-col items-center gap-2.5 px-6 py-12 text-center"
+    >
+      <span
+        class="mb-1 grid h-12 w-12 place-items-center rounded-xl border border-line bg-soft text-muted"
+        ><Monitor :size="24"
+      /></span>
+      <h3 class="text-[15px] font-bold text-ink">还没有远程设备</h3>
+      <p class="mb-2 max-w-[380px] text-[12px] leading-6 text-faint">
+        添加局域网或远程 Windows、macOS、Linux 主机后，即可在浏览器中直接进行 RDP / VNC 远程控制。
+      </p>
+      <div class="flex flex-wrap justify-center gap-2">
+        <el-button type="primary" size="small" @click="openCreate()"
+          ><Plus :size="13" class="mr-1" />新建连接</el-button
+        >
+        <el-button size="small" @click="preparationOpen = true"
+          ><BookOpen :size="13" class="mr-1" />连接前准备</el-button
+        >
+      </div>
+    </div>
 
     <div
       v-else

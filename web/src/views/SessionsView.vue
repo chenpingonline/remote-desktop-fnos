@@ -9,7 +9,6 @@ import {
   Search,
   ShieldCheck,
   Timer,
-  Trash2,
 } from 'lucide-vue-next'
 import DeviceIcon from '../components/DeviceIcon.vue'
 import PageToolbar from '../components/PageToolbar.vue'
@@ -130,7 +129,6 @@ function reconnect(session: Session) {
 }
 
 function remove(_: Session) { toast('后端保留会话记录 90 天，暂不支持手动删除', {tone:'info'}) }
-function clearAll() { toast('后端保留会话记录 90 天，暂不支持手动清空', {tone:'info'}) }
 
 function exportCsv() {
   if (!filteredSessions.value.length) {
@@ -214,7 +212,6 @@ function resetFilters() {
           <span class="count-chip">{{ filteredSessions.length }}</span>
         </div>
         <div class="flex flex-wrap items-center gap-2">
-          <el-button class="!h-10 flex-none sm:!h-[34px]" disabled title="后端保留记录 90 天，暂不支持清空" @click="clearAll"><Trash2 :size="14" class="mr-1" />清除记录</el-button>
           <el-button type="primary" class="!h-10 flex-none sm:!h-[34px]" @click="exportCsv"><Download :size="14" class="mr-1" />导出 CSV</el-button>
           <el-input v-model="search" clearable placeholder="搜索设备、地址或 ID" aria-label="搜索会话" class="min-w-[160px] flex-1 sm:!w-[200px] sm:flex-none">
             <template #prefix><Search :size="14" class="text-faint" /></template>

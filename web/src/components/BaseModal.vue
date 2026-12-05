@@ -5,7 +5,7 @@ const props = defineProps<{
   open: boolean
   title?: string
   description?: string
-  size?: 'sm' | 'md' | 'lg' | 'xl'
+  size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl'
   closeOnBackdrop?: boolean
 }>()
 
@@ -19,7 +19,7 @@ const visible = computed({
 })
 
 const width = computed(() => {
-  const widths = { sm: 400, md: 540, lg: 650, xl: 820 }
+  const widths = { xs: 320, sm: 400, md: 540, lg: 650, xl: 820 }
   return `min(${widths[props.size || 'md']}px, calc(100vw - 32px))`
 })
 </script>

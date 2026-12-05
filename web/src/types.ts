@@ -133,6 +133,7 @@ export interface NotificationSettings {
 
 export interface Settings {
   connectionSort: import("./connection-sort").ConnectionSort;
+  connectionViewMode?: "grid" | "list";
   language: string;
   timezone: string;
   startPage: string;

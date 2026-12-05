@@ -1,25 +1,34 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import {
   History,
   KeyRound,
   Monitor,
+  Search,
   Settings2,
   Zap,
 } from 'lucide-vue-next'
 import { state, backend } from '../stores/app'
-import { toggleSidebar, ui } from '../stores/ui'
+import { openCommandPalette, toggleSidebar, ui } from '../stores/ui'
 
 const route = useRoute()
+const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
+const shortcutHint = isMac ? '⌘K' : 'Ctrl K'
 
-const navItems = [
+const navItems = computed(() => [
   { label: '我的连接', to: '/connections', name: 'connections', icon: Monitor, count: state.connections.length },
   { label: '会话记录', to: '/sessions', name: 'sessions', icon: History },
   { label: '我的凭据', to: '/credentials', name: 'credentials', icon: KeyRound },
   { label: '网络唤醒', to: '/wol', name: 'wol', icon: Zap },
-]
+])
 
 const accountItem = { label: '设置', to: '/settings', name: 'settings', icon: Settings2 }
+
+function openSearch() {
+  toggleSidebar(false)
+  openCommandPalette()
+}
 </script>
 
 <template>
@@ -29,6 +38,17 @@ const accountItem = { label: '设置', to: '/settings', name: 'settings', icon: 
     aria-label="主导航"
   >
     <nav class="relative flex-1 px-2.5 pb-2.5 pt-3.5 nav:pt-0" aria-label="主导航">
+      <button
+        type="button"
+        class="mb-2.5 flex h-9 w-full items-center gap-2 rounded-[9px] border border-sidebar-line bg-sidebar-soft/80 px-2.5 text-[12px] text-sidebar-faint transition hover:border-line-strong hover:bg-sidebar-hover hover:text-sidebar-text"
+        aria-label="快速搜索设备或命令"
+        @click="openSearch"
+      >
+        <Search :size="14" class="flex-none opacity-80" />
+        <span class="flex-1 truncate text-left">快速搜索…</span>
+        <kbd class="rounded border border-sidebar-line bg-sidebar px-1.5 py-0.5 font-sans text-[10px] font-semibold leading-none text-sidebar-faint">{{ shortcutHint }}</kbd>
+      </button>
+
       <RouterLink
         v-for="item in navItems"
         :key="item.name"

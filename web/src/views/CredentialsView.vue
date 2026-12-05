@@ -83,8 +83,6 @@ function toggleLock() {
   })
 }
 
-function runSecurityCheck() { toast('密码由后端加密保存，不提供明文读取或密码强度扫描', {tone:'info'}) }
-
 </script>
 
 <template>
@@ -115,9 +113,6 @@ function runSecurityCheck() { toast('密码由后端加密保存，不提供明�
           <ShieldCheck v-else :size="12" />
           {{ weakCount ? `${weakCount} 项强度较弱` : '后端加密保存' }}
         </span>
-        <el-tooltip :show-arrow="false" content="安全检查" placement="top" :show-after="300">
-          <button type="button" class="relay-icon-btn flex-none disabled:cursor-not-allowed disabled:opacity-40" :disabled="locked" aria-label="安全检查" @click="runSecurityCheck"><ShieldCheck :size="15" /></button>
-        </el-tooltip>
         <el-tooltip :show-arrow="false" :content="locked ? '解锁保险库' : '锁定保险库'" placement="top" :show-after="300">
           <button type="button" class="relay-icon-btn flex-none" :aria-label="locked ? '解锁保险库' : '锁定保险库'" @click="toggleLock">
             <Unlock v-if="locked" :size="15" />

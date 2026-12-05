@@ -67,6 +67,9 @@ async function toggleFullscreen() {
 onMounted(() => {
   document.addEventListener("fullscreenchange", syncFullscreen);
 });
+const activeSession = computed(
+  () => sessions.value.find((s) => s.id === active.value) || sessions.value[0] || null,
+);
 const pendingFlow = ref<Flow | null>(null);
 const visibleProgress = computed(
   () =>
@@ -510,10 +513,28 @@ onBeforeUnmount(() => {
   <Teleport to="body">
     <button
       v-if="sessions.length && !ui.remote.open"
-      class="fixed bottom-4 right-4 z-[100] rounded-xl border border-line bg-surface px-4 py-3 text-sm text-ink shadow-float"
+      type="button"
+      class="group fixed bottom-4 right-4 z-[100] flex max-w-[min(320px,calc(100vw-32px))] items-center gap-2.5 rounded-full border border-line-strong bg-surface/95 py-2 pl-3 pr-3.5 text-sm font-semibold text-ink shadow-float backdrop-blur-md transition duration-200 hover:-translate-y-0.5 hover:border-ink/40"
+      :aria-label="`返回远程会话 · ${sessions.length}`"
       @click="ui.remote.open = true"
     >
-      返回远程会话 · {{ sessions.length }}
+      <span class="relative flex h-2.5 w-2.5 flex-none">
+        <span
+          class="absolute inline-flex h-full w-full animate-ping rounded-full opacity-60"
+          :class="activeSession?.status === '已连接' ? 'bg-success' : 'bg-warning'"
+        ></span>
+        <span
+          class="relative inline-flex h-2.5 w-2.5 rounded-full"
+          :class="activeSession?.status === '已连接' ? 'bg-success' : 'bg-warning'"
+        ></span>
+      </span>
+      <span class="truncate text-[13px]">{{
+        activeSession ? `返回 ${activeSession.name}` : "返回远程会话"
+      }}</span>
+      <span
+        class="grid h-5 min-w-[20px] flex-none place-items-center rounded-full bg-accent px-1.5 text-[11px] font-bold tabular-nums text-accent-ink"
+        >{{ sessions.length }}</span
+      >
     </button>
     <section
       v-show="ui.remote.open"

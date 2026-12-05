@@ -7,6 +7,7 @@ export const uiFontLimits = {
 
 export const defaultSettings: Settings = {
   connectionSort: 'recent',
+  connectionViewMode: 'grid',
   language: 'zh-CN',
   timezone: 'Asia/Shanghai',
   startPage: 'connections',
