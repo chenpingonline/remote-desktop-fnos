@@ -532,17 +532,17 @@ onMounted(() => {
         </template>
         <div v-else-if="activeTab === 'about'" class="flex flex-wrap items-center gap-3">
           <img :src="appIcon" alt="" width="48" height="48" class="h-12 w-12 rounded-xl" />
-          <div class="min-w-0 flex-1">
+          <div class="min-w-0 flex-1 basis-[7em]">
             <h2 class="text-sm font-bold text-ink">远程桌面</h2>
             <p class="mt-1 text-xs tabular-nums text-muted">当前版本 {{ backend.capabilities.version || '—' }}</p>
           </div>
           <div class="flex items-center gap-2">
             <button
               type="button"
-              class="inline-flex h-[30px] items-center gap-1.5 rounded-[10px] border border-line-strong bg-surface px-3 text-[11.5px] font-medium text-muted transition-colors hover:border-faint hover:bg-soft hover:text-ink"
+              class="sponsor-button inline-flex min-h-[30px] items-center gap-1.5 whitespace-nowrap rounded-[10px] border border-line-strong bg-surface px-3 py-1 text-ui-14 leading-tight text-muted transition-colors hover:border-faint hover:bg-soft hover:text-ink"
               @click="sponsorOpen = true"
             >
-              <Heart :size="12" class="text-danger" />
+              <Heart class="h-[1em] w-[1em] text-danger" />
               <span>赞赏支持</span>
             </button>
             <a
@@ -569,10 +569,10 @@ onMounted(() => {
     >
       <button
         type="button"
-        class="inline-flex h-[30px] items-center gap-1.5 rounded-[10px] border border-line-strong bg-surface px-3 text-[11.5px] font-medium text-muted transition-colors hover:border-faint hover:bg-soft hover:text-ink"
+        class="sponsor-button inline-flex min-h-[30px] items-center gap-1.5 whitespace-nowrap rounded-[10px] border border-line-strong bg-surface px-3 py-1 text-ui-14 leading-tight text-muted transition-colors hover:border-faint hover:bg-soft hover:text-ink"
         @click="sponsorOpen = true"
       >
-        <Heart :size="12" class="text-danger" />
+        <Heart class="h-[1em] w-[1em] text-danger" />
         <span>赞赏支持</span>
       </button>
       <a
@@ -608,7 +608,7 @@ onMounted(() => {
             class="block h-auto w-[236px]"
           />
         </div>
-        <p class="text-[11.5px] text-faint">使用微信扫一扫</p>
+        <p class="text-ui-11.5 text-faint">使用微信扫一扫</p>
       </div>
     </BaseModal>
     <div class="native-desktop">
@@ -622,3 +622,9 @@ onMounted(() => {
     </div>
   </div>
 </template>
+
+<style scoped>
+.sponsor-button {
+  font-weight: inherit;
+}
+</style>

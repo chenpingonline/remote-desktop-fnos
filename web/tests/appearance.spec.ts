@@ -102,7 +102,13 @@ test("management font size and weight migrate and persist per user", async ({ pa
   const weight = page.getByRole("spinbutton", { name: "字体粗细" });
   const toolbar = page.locator(".remote-new-session");
   const sessionStyle = () => toolbar.evaluate(el => [getComputedStyle(el).fontSize, getComputedStyle(el).fontWeight]);
+  const expectSponsorFont = async (px: number, value: number) => {
+    const label = page.getByRole("button", { name: "赞赏支持" }).getByText("赞赏支持");
+    await expect(label).toHaveCSS("font-size", px + "px");
+    await expect(label).toHaveCSS("font-weight", String(value));
+  };
   const original = await sessionStyle();
+  await expectSponsorFont(14, 450);
   await expect(size).toHaveValue("14");
   await expect(weight).toHaveValue("450");
   await page.evaluate(() => localStorage.setItem("remote-desktop.relay.preferences.font-qa",
@@ -117,6 +123,10 @@ test("management font size and weight migrate and persist per user", async ({ pa
   await expect(page.locator("body")).toHaveCSS("font-size", "18px");
   await expect(page.locator("body")).toHaveCSS("font-weight", "625");
   await expect(navigation).toHaveCSS("font-weight", "675");
+  await expectSponsorFont(18, 625);
+  await page.getByRole("tab", { name: "关于", exact: true }).click();
+  await expectSponsorFont(18, 625);
+  await appearance.click();
   expect(await sessionStyle()).toEqual(original);
   await page.reload();
   await appearance.click();
@@ -131,6 +141,7 @@ test("management font size and weight migrate and persist per user", async ({ pa
   const accent = page.getByRole("button", { name: "丁香", exact: true });
   await accent.click();
   await page.getByRole("button", { name: "恢复默认字体" }).click();
+  await expectSponsorFont(14, 450);
   await expect(size).toHaveValue("14");
   await expect(weight).toHaveValue("450");
   expect(await sessionStyle()).toEqual(original);
