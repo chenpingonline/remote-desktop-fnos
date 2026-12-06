@@ -90,8 +90,11 @@ export async function api<T = any>(
       continue;
     }
     if (!response.ok) {
-      if (response.status === 401 && typeof window !== "undefined")
+      if (response.status === 401 && typeof window !== "undefined") {
         window.dispatchEvent(new Event("remote-desktop-auth-expired"));
+        if (result.error?.code === "REMOTE_LOGIN_REQUIRED")
+          window.location.replace("/app/remote-desktop/remote-login");
+      }
       throw new ApiError(
         result.error?.message || "请求失败",
         response.status,

@@ -34,6 +34,7 @@ type Config struct {
 	CertificateProbe                                           func(context.Context, Connection) (rdpcert.Info, error)
 }
 type App struct {
+	remote            remoteAccess
 	origins           map[string]struct{}
 	certificateRoots  *x509.CertPool
 	certificateChecks map[[32]byte]*certificateCheck
@@ -137,6 +138,7 @@ func New(c Config) (*App, error) {
 		x.s.EndedAt = &t
 		a.persist(&x.s)
 	}
+	a.remote = newRemoteAccess()
 	a.limits = Limits{2, 4, 30, 8, 1}
 	var saved []byte
 	if e = a.db.QueryRow("SELECT value FROM app_settings WHERE key='limits'").Scan(&saved); e == nil {
@@ -168,6 +170,7 @@ func (a *App) sweep() {
 					delete(a.ephemerals, k)
 				}
 			}
+			a.expireRemoteLogins(now)
 			for _, s := range a.sessions {
 				if s.State == "CREATED" && now.After(s.ExpiresAt) {
 					a.closeLocked(s, "TICKET_EXPIRED", false)
@@ -198,6 +201,9 @@ func (a *App) Close() {
 		return
 	}
 	a.stopping = true
+	if a.remote.server != nil {
+		a.remote.server.Close()
+	}
 	close(a.done)
 	for _, s := range a.sessions {
 		a.closeLocked(s, "APP_STOP", false)
@@ -250,6 +256,9 @@ func (a *App) csrfForOrigin(uid, origin string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 func (a *App) identity(r *http.Request) (User, bool) {
+	if login := currentRemoteLogin(r); login != nil {
+		return login.user, true
+	}
 	if a.cfg.Gateway {
 		uid := r.Header.Get("X-Trim-Userid")
 		return User{UID: uid, Name: r.Header.Get("X-Trim-Username"), Admin: r.Header.Get("X-Trim-Isadmin") == "true"}, uid != ""
@@ -285,7 +294,9 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Request-ID", randomID()[:16])
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Referrer-Policy", "no-referrer")
+	if currentRemoteLogin(r) == nil {
+		w.Header().Set("Referrer-Policy", "no-referrer")
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'")
 	p := strings.TrimPrefix(r.URL.Path, Prefix+"/api/v1")
@@ -309,7 +320,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		respond(w, 200, map[string]string{"status": "ok"})
 		return
 	}
-	if p == "/dev-login" && !a.cfg.Gateway && r.Method == "POST" {
+	if p == "/dev-login" && currentRemoteLogin(r) == nil && !a.cfg.Gateway && r.Method == "POST" {
 		if !a.originAllowed(r) {
 			fail(w, 403, "FORBIDDEN", "来源无效")
 			return
@@ -379,6 +390,10 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, 503, "APP_STOPPING", "应用正在停止")
 		return
 	}
+	if login := currentRemoteLogin(r); login != nil && !a.remote.valid(login, time.Now()) {
+		fail(w, 401, "REMOTE_LOGIN_REQUIRED", "远程登录已失效")
+		return
+	}
 	a.route(w, r, u, p)
 }
 func page(r *http.Request) (int, int) {
@@ -396,6 +411,10 @@ func (a *App) route(w http.ResponseWriter, r *http.Request, u User, p string) {
 	method := r.Method
 	if p == "/certificate-trust" && method == "GET" {
 		a.listCertificateTrust(w, r, u)
+		return
+	}
+	if p == "/settings/remote-login" {
+		a.remoteSettingsAPI(w, r, u)
 		return
 	}
 	if p == "/settings" {

@@ -25,7 +25,7 @@ export const backend = reactive({
   busy: false,
   devLoginAllowed: false,
   error: "",
-  user: null as null | { uid: string; name: string; admin: boolean },
+  user: null as null | { uid: string; name: string; admin: boolean; remote?: boolean },
   capabilities: {} as Record<string, any>,
   audit: [] as any[],
   limits: null as any,

@@ -11,10 +11,11 @@ import (
 const Prefix = "/app/remote-desktop"
 
 type User struct {
-	UID   string `json:"uid"`
-	Name  string `json:"name"`
-	Admin bool   `json:"admin"`
-	CSRF  string `json:"csrfToken"`
+	Remote bool   `json:"remote,omitempty"`
+	UID    string `json:"uid"`
+	Name   string `json:"name"`
+	Admin  bool   `json:"admin"`
+	CSRF   string `json:"csrfToken"`
 }
 type Settings struct {
 	VNCClipboardEncoding string `json:"vncClipboardEncoding,omitempty"`
@@ -74,6 +75,7 @@ type sessionRequest struct {
 	Ref              string  `json:"ephemeralCredentialRef"`
 }
 type Session struct {
+	remoteLogin            *remoteLogin
 	copyExchange           *copyExchange
 	Wallpaper              *bool              `json:"wallpaper,omitempty"`
 	RenderMode             string             `json:"renderMode,omitempty"`

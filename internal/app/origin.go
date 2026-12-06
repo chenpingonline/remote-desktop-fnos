@@ -56,7 +56,10 @@ func browserOrigin(r *http.Request) (string, bool) {
 	return normalizeOrigin(values[0])
 }
 
-func (a *App) validBrowserOrigin(origin string) bool {
+func (a *App) validBrowserOrigin(r *http.Request, origin string) bool {
+	if currentRemoteLogin(r) != nil {
+		return remoteOriginMatches(r, origin)
+	}
 	if !a.cfg.Gateway {
 		_, ok := a.origins[origin]
 		return ok
@@ -70,7 +73,7 @@ func (a *App) validBrowserOrigin(origin string) bool {
 
 func (a *App) originAllowed(r *http.Request) bool {
 	origin, ok := browserOrigin(r)
-	return ok && a.validBrowserOrigin(origin) && r.Header.Get("Sec-Fetch-Site") != "cross-site"
+	return ok && a.validBrowserOrigin(r, origin) && r.Header.Get("Sec-Fetch-Site") != "cross-site"
 }
 
 // An authenticated same-origin /me read bootstraps an origin-bound token.
@@ -101,7 +104,7 @@ func (a *App) bootstrapOrigin(r *http.Request) (string, bool) {
 	} else if !hasOrigin {
 		return "", false
 	}
-	return origin, a.validBrowserOrigin(origin)
+	return origin, a.validBrowserOrigin(r, origin)
 }
 
 func webSocketOriginHost(r *http.Request) string {

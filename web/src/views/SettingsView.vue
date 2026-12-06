@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
 import { Sun, Moon, Laptop, Check, Zap, RefreshCw, Heart } from "lucide-vue-next";
+import RemoteLoginSettings from "../components/RemoteLoginSettings.vue";
 import PageToolbar from "../components/PageToolbar.vue";
 import BaseModal from "../components/BaseModal.vue";
 import CertificateDialog from "../components/CertificateDialog.vue";
@@ -26,6 +27,7 @@ const tabs = [
   { id: "general", label: "通用" },
   { id: "appearance", label: "外观" },
   { id: "security", label: "安全与证书" },
+  { id: "remote", label: "远程登录" },
   { id: "diagnostics", label: "运行与诊断" },
   { id: "about", label: "关于" },
 ];
@@ -185,6 +187,14 @@ onMounted(() => {
               />
             </el-form-item>
           </el-form>
+        </template>
+        <template v-else-if="activeTab === 'remote'">
+          <RemoteLoginSettings v-if="backend.user?.admin" />
+          <form v-else-if="backend.user?.remote" method="post" action="/app/remote-desktop/remote-login/logout">
+            <p class="mb-3 text-sm">当前登录账号　{{ backend.user.name }}</p>
+            <el-button native-type="submit">退出远程登录</el-button>
+          </form>
+          <p v-else class="text-sm text-muted">请从飞牛管理员账号配置远程登录。</p>
         </template>
         <template v-else-if="activeTab === 'appearance'">
           <div class="mb-4 flex flex-wrap items-center gap-x-9 gap-y-3 border-b border-line pb-4">

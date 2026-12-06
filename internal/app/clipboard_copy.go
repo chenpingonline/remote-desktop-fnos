@@ -130,7 +130,7 @@ func (a *App) waitForCopiedText(w http.ResponseWriter, r *http.Request, u User, 
 	a.mu.Lock()
 	s := a.sessions[sessionID]
 	var x *copyExchange
-	if s != nil && s.Owner == u.UID && s.Origin == origin && s.State == "ACTIVE" {
+	if s != nil && s.Owner == u.UID && s.Origin == origin && s.remoteLogin == currentRemoteLogin(r) && s.State == "ACTIVE" {
 		x = s.copyExchange
 	}
 	a.mu.Unlock()

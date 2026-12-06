@@ -125,6 +125,9 @@ func main() {
 			log.Fatal(e)
 		}
 	}
+	if err := a.StartRemoteAccess(); err != nil {
+		log.Printf("remote login unavailable: %v", err)
+	}
 	srv := &http.Server{Handler: a, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)

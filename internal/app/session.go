@@ -68,7 +68,7 @@ func (a *App) sessionAPI(w http.ResponseWriter, r *http.Request, u User, id stri
 			return
 		}
 		origin, _ := browserOrigin(r)
-		if s.Origin != origin {
+		if s.Origin != origin || s.remoteLogin != currentRemoteLogin(r) {
 			fail(w, 403, "ORIGIN_REJECTED", "请从创建会话的页面重新连接")
 			return
 		}
@@ -142,7 +142,7 @@ func (a *App) sessionAPI(w http.ResponseWriter, r *http.Request, u User, id stri
 	if in.Wallpaper == nil {
 		in.Wallpaper = c.Settings.Wallpaper
 	}
-	s := &Session{CertificateFingerprint: fingerprint, Origin: origin, ID: randomID(), Owner: u.UID, ConnectionID: c.ID, Config: c, Wallpaper: in.Wallpaper, RenderMode: in.RenderMode, Display: in.Display, Timezone: in.Timezone, State: "CREATED", CreatedAt: time.Now().UTC()}
+	s := &Session{remoteLogin: currentRemoteLogin(r), CertificateFingerprint: fingerprint, Origin: origin, ID: randomID(), Owner: u.UID, ConnectionID: c.ID, Config: c, Wallpaper: in.Wallpaper, RenderMode: in.RenderMode, Display: in.Display, Timezone: in.Timezone, State: "CREATED", CreatedAt: time.Now().UTC()}
 	s.ExpiresAt = s.CreatedAt.Add(90 * time.Second)
 	if in.Ref != "" {
 		if c.passwordlessVNC() {
@@ -282,7 +282,7 @@ func (a *App) tunnel(w http.ResponseWriter, r *http.Request, u User) {
 	a.mu.Lock()
 	var s *Session
 	for _, candidate := range a.sessions {
-		if candidate.Ticket == hash && candidate.Owner == u.UID && candidate.Origin == origin && candidate.State == "CREATED" && time.Now().Before(candidate.TicketExpiry) && time.Now().Before(candidate.ExpiresAt) {
+		if candidate.remoteLogin == currentRemoteLogin(r) && candidate.Ticket == hash && candidate.Owner == u.UID && candidate.Origin == origin && candidate.State == "CREATED" && time.Now().Before(candidate.TicketExpiry) && time.Now().Before(candidate.ExpiresAt) {
 			s = candidate
 			break
 		}
