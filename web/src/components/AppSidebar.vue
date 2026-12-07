@@ -116,7 +116,7 @@ function openSearch() {
         <form v-if="backend.user?.remote" method="post" action="/app/remote-desktop/remote-login/logout"
           class="ml-auto flex min-w-0 flex-col items-center gap-px">
           <span class="max-w-full truncate text-center text-ui-12 font-semibold leading-tight text-sidebar-text" :title="backend.user.name">{{ backend.user.name }}</span>
-          <button type="submit" class="-my-0.5 inline-flex items-center justify-center gap-1 rounded px-1.5 py-0.5 text-ui-10 leading-tight text-sidebar-muted transition-colors hover:bg-sidebar-hover hover:text-sidebar-text">
+          <button type="submit" class="-my-0.5 inline-flex items-center justify-center gap-1 rounded px-1.5 py-0.5 text-ui-10 font-medium leading-tight text-danger transition-colors hover:bg-danger-soft">
             <LogOut :size="11" aria-hidden="true" />退出登录
           </button>
         </form>
