@@ -8,14 +8,16 @@ def replace(file, old, new):
     assert src.count(old) == 1, (file, old)
     path.write_text(src.replace(old, new))
 
-replace("settings.c", '    "disable-copy",', '    "file-clipboard-path",\n    "disable-copy",')
-replace("settings.c", '    IDX_DISABLE_COPY,\n', '    IDX_FILE_CLIPBOARD_PATH,\n    IDX_DISABLE_COPY,\n')
+replace("settings.c", '    "disable-copy",', '    "file-clipboard-path",\n    "legacy-text-encoding",\n    "disable-copy",')
+replace("settings.c", '    IDX_DISABLE_COPY,\n', '    IDX_FILE_CLIPBOARD_PATH,\n    IDX_LEGACY_TEXT_ENCODING,\n    IDX_DISABLE_COPY,\n')
 replace("settings.c", "    /* Parse clipboard copy disable flag */", '''
     settings->file_clipboard_path = guac_user_parse_args_string(user, GUAC_RDP_CLIENT_ARGS,
             argv, IDX_FILE_CLIPBOARD_PATH, NULL);
+    settings->legacy_text_encoding = guac_user_parse_args_string(user, GUAC_RDP_CLIENT_ARGS,
+            argv, IDX_LEGACY_TEXT_ENCODING, NULL);
     /* Parse clipboard copy disable flag */''')
-replace("settings.c", "    guac_mem_free(settings->drive_path);", "    guac_mem_free(settings->file_clipboard_path);\n    guac_mem_free(settings->drive_path);")
-replace("settings.h", "    int disable_copy;", "    int disable_copy;\n    char* file_clipboard_path;")
+replace("settings.c", "    guac_mem_free(settings->drive_path);", "    guac_mem_free(settings->file_clipboard_path);\n    guac_mem_free(settings->legacy_text_encoding);\n    guac_mem_free(settings->drive_path);")
+replace("settings.h", "    int disable_copy;", "    int disable_copy;\n    char* file_clipboard_path;\n    char* legacy_text_encoding;")
 replace("rdp.c", "if (!(settings->disable_copy && settings->disable_paste))", "if (settings->file_clipboard_path || !(settings->disable_copy && settings->disable_paste))")
 replace("user.c", "if (!settings->disable_paste)", "if (settings->file_clipboard_path || !settings->disable_paste)")
 replace("channels/cliprdr.h", "    UINT requested_format;", "    UINT requested_format;\n    struct file_clipboard* files;")
@@ -71,6 +73,9 @@ replace(c, "    guac_iconv_write* remote_writer;", '''
         CLIPRDR_FORMAT_DATA_RESPONSE failed = { .common.msgFlags = CB_RESPONSE_FAIL };
         return cliprdr->ClientFormatDataResponse(cliprdr, &failed);
     }
+    UINT32 requested = format_data_request->requestedFormatId;
+    if (requested == CF_LOCALE || (requested == CF_TEXT && settings->legacy_text_encoding))
+        return legacy_text_response(clipboard, cliprdr, requested);
     guac_iconv_write* remote_writer;''')
 replace(c, "    /* Ignore received data if copy has been disabled */", '''
     file_clipboard* f = clipboard->files;
@@ -99,6 +104,7 @@ replace(c, "    clipboard->client = client;", '''    clipboard->files = guac_mem
 replace(c, "    guac_common_clipboard_free(clipboard->clipboard);", '''    source_clear(clipboard->files);
     snapshot_close(&clipboard->files->target);
     pthread_mutex_destroy(&clipboard->files->target_lock);
+    guac_mem_free(clipboard->files->legacy_bytes);
     guac_mem_free(clipboard->files->offered_text);
     guac_mem_free(clipboard->files);
     guac_common_clipboard_free(clipboard->clipboard);''')
@@ -127,14 +133,15 @@ replace(c, "send_format_list(cliprdr);", "send_format_list(cliprdr, 0);")
 replace(c, "    int retval = cliprdr->ClientFormatList(cliprdr, &format_list);", """
     file_clipboard* f = clipboard->files;
     snapshot_text(clipboard);
-    format_list.numFormats = f->offered_ascii ? 2 : 1;
+    if (f->legacy_bytes) format_list.numFormats = 3;
+    else if (f->offered_ascii && !rdp_client->settings->legacy_text_encoding) format_list.numFormats = 2;
+    else format_list.numFormats = 1;
     target_clear(f, text_id);
     int retval = cliprdr->ClientFormatList(cliprdr, &format_list);
     if (retval) list_send_failed(f);""")
-# CF_TEXT depends on the receiver's ANSI code page. Advertise it only for
-# ASCII, which is identical across those code pages.
+# CF_LOCALE accompanies CF_TEXT when using an explicitly configured code page.
 replace(c, "{ .formatId = CF_TEXT },\n            { .formatId = CF_UNICODETEXT }",
-        "{ .formatId = CF_UNICODETEXT },\n            { .formatId = CF_TEXT }")
+        "{ .formatId = CF_UNICODETEXT },\n            { .formatId = CF_TEXT },\n            { .formatId = CF_LOCALE }")
 replace(c, "    const char* input = clipboard->clipboard->buffer;", "")
 replace(c, "    BYTE* start = (BYTE*) output;", """    pthread_mutex_lock(&rdp_client->message_lock);
     file_clipboard* f = clipboard->files;

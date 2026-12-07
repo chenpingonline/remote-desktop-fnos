@@ -45,6 +45,8 @@ interface ConnectionFormState {
   notes: string;
   favorite: boolean;
   wallpaper: boolean;
+  legacyTextEnabled: boolean;
+  rdpLegacyTextEncoding: string;
   wolEnabled: boolean;
   wolMac: string;
   wolBroadcast: string;
@@ -118,6 +120,8 @@ function blankForm(): ConnectionFormState {
     notes: "",
     favorite: false,
     wallpaper: loadWallpaper(),
+    legacyTextEnabled: false,
+    rdpLegacyTextEncoding: "CP936",
     wolEnabled: false,
     wolMac: "",
     wolBroadcast: "",
@@ -135,6 +139,8 @@ function resetForm() {
       tags: Array.isArray(props.connection.tags)
         ? props.connection.tags.join(", ")
         : "",
+      legacyTextEnabled: Boolean(props.connection.settings?.rdpLegacyTextEncoding),
+      rdpLegacyTextEncoding: props.connection.settings?.rdpLegacyTextEncoding || "CP936",
       icon: props.connection.settings?.icon || "auto",
       favorite: Boolean(props.connection.favorite),
       wallpaper: props.connection.settings?.wallpaper ?? loadWallpaper(),
@@ -200,6 +206,7 @@ async function submit() {
   try {
     const saved = await saveConnection({
       ...form,
+      rdpLegacyTextEncoding: form.protocol === "RDP" && form.legacyTextEnabled ? form.rdpLegacyTextEncoding : "",
       authMode: authMode.value === "none" ? "none" : "password",
       port: Number(form.port),
       tags: form.tags
@@ -396,6 +403,21 @@ async function submit() {
         </el-form-item>
       </div>
 
+      <details v-if="form.protocol === 'RDP'" :open="Boolean(connection?.settings?.rdpLegacyTextEncoding)">
+        <summary class="cursor-pointer text-sm font-semibold text-ink">高级设置</summary>
+        <div class="mt-3 space-y-2">
+          <el-form-item label="旧式文本兼容">
+            <el-switch v-model="form.legacyTextEnabled" aria-label="旧式文本兼容" />
+          </el-form-item>
+          <el-form-item v-if="form.legacyTextEnabled" label="旧格式编码">
+            <el-select v-model="form.rdpLegacyTextEncoding" aria-label="旧格式编码">
+              <el-option label="简体中文（CP936）" value="CP936" />
+              <el-option label="繁体中文（CP950）" value="CP950" />
+              <el-option label="西欧（CP1252）" value="CP1252" />
+            </el-select>
+          </el-form-item>
+        </div>
+      </details>
     </el-form>
 
     <template #footer>

@@ -7,6 +7,9 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <freerdp/utils/cliprdr_utils.h>
+#include <unicode/ucnv.h>
+#include <unicode/ucnv_err.h>
+#include <unicode/ustring.h>
 
 #define FILE_MIME "application/x-fnos-rdp-files"
 #define FILE_LIMIT (256U * 1024 * 1024)
@@ -34,8 +37,86 @@ typedef struct file_clipboard {
     /* Last announced text, protected by the RDP message lock. */
     char* offered_text;
     int offered_length, offered_ascii;
+    BYTE* legacy_bytes;
+    UINT32 legacy_length, legacy_locale;
     char waiting[99];
 } file_clipboard;
+
+/* Prepare CF_TEXT and its Windows locale together. Some code pages have
+ * one-way mappings, so compare the decoded result even with substitution off. */
+static void prepare_legacy_text(file_clipboard* f, const guac_rdp_settings* settings) {
+    guac_mem_free(f->legacy_bytes);
+    f->legacy_bytes = NULL;
+    const char* encoding = settings->legacy_text_encoding;
+    if (!encoding) return;
+    const char* converter;
+    if (!strcmp(encoding, "CP936")) {
+        converter = "windows-936";
+        f->legacy_locale = 0x0804;
+    } else if (!strcmp(encoding, "CP950")) {
+        converter = "windows-950";
+        f->legacy_locale = 0x0404;
+    } else if (!strcmp(encoding, "CP1252")) {
+        converter = "windows-1252";
+        f->legacy_locale = 0x0409;
+    } else return;
+
+    int length = f->offered_length;
+    if (length && !f->offered_text[length - 1]) length--;
+    if (memchr(f->offered_text, 0, length)) return;
+    int capacity = 2 * length + 1;
+    char* normalized = guac_mem_alloc(capacity);
+    int size = 0;
+    for (int i = 0; i < length; i++) {
+        char ch = f->offered_text[i];
+        if (settings->normalize_clipboard && ch == '\r' && i + 1 < length && f->offered_text[i + 1] == '\n')
+            continue;
+        if (settings->clipboard_crlf && ch == '\n') normalized[size++] = '\r';
+        normalized[size++] = ch;
+    }
+
+    UErrorCode status = U_ZERO_ERROR;
+    UConverter* cnv = ucnv_open(converter, &status);
+    UChar* original = guac_mem_alloc((size + 1) * sizeof(UChar));
+    UChar* decoded = guac_mem_alloc((size + 1) * sizeof(UChar));
+    int32_t chars = 0;
+    u_strFromUTF8(original, size + 1, &chars, normalized, size, &status);
+    guac_mem_free(normalized);
+    char* bytes = guac_mem_alloc(size + 1);
+    if (U_SUCCESS(status)) {
+        ucnv_setFromUCallBack(cnv, UCNV_FROM_U_CALLBACK_STOP, NULL, NULL, NULL, &status);
+        int32_t count = ucnv_fromUChars(cnv, bytes, size + 1, original, chars, &status);
+        if (U_SUCCESS(status) && count < GUAC_COMMON_CLIPBOARD_MAX_LENGTH && count <= size) {
+            int32_t roundtrip = ucnv_toUChars(cnv, decoded, size + 1, bytes, count, &status);
+            if (U_SUCCESS(status) && roundtrip == chars && !memcmp(original, decoded, chars * sizeof(UChar))) {
+                bytes[count] = 0;
+                f->legacy_bytes = (BYTE*)bytes;
+                f->legacy_length = count + 1;
+                bytes = NULL;
+            }
+        }
+    }
+    guac_mem_free(bytes);
+    guac_mem_free(decoded);
+    guac_mem_free(original);
+    ucnv_close(cnv);
+}
+
+static UINT legacy_text_response(guac_rdp_clipboard* cb, CliprdrClientContext* cliprdr, UINT32 format) {
+    guac_rdp_client* rdp = cb->client->data;
+    pthread_mutex_lock(&rdp->message_lock);
+    file_clipboard* f = cb->files;
+    CLIPRDR_FORMAT_DATA_RESPONSE response = { .common.msgFlags = CB_RESPONSE_FAIL };
+    BYTE locale[4] = { f->legacy_locale & 0xff, (f->legacy_locale >> 8) & 0xff, 0, 0 };
+    if (f->legacy_bytes) {
+        response.common.msgFlags = CB_RESPONSE_OK;
+        response.requestedFormatData = format == CF_TEXT ? f->legacy_bytes : locale;
+        response.common.dataLen = format == CF_TEXT ? f->legacy_length : sizeof(locale);
+    }
+    UINT result = cliprdr->ClientFormatDataResponse(cliprdr, &response);
+    pthread_mutex_unlock(&rdp->message_lock);
+    return result;
+}
 
 /* A delayed paste may request the previous offer while a browser stream is
  * still arriving. Publish only complete streams, under the RDP message lock. */
@@ -46,6 +127,8 @@ static void snapshot_text(guac_rdp_clipboard* cb) {
     f->offered_length = input->length;
     memcpy(f->offered_text, input->buffer, input->length);
     pthread_mutex_unlock(&input->lock);
+    guac_rdp_client* rdp = cb->client->data;
+    prepare_legacy_text(f, rdp->settings);
     f->offered_ascii = 1;
     for (int i = 0; i < f->offered_length; i++) {
         if ((unsigned char)f->offered_text[i] >= 0x80) {

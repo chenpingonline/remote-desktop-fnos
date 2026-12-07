@@ -254,6 +254,9 @@ func params(s *Session) map[string]string {
 	if s.Config.Settings.Clipboard == "text" {
 		p["disable-copy"] = "false"
 		p["disable-paste"] = "false"
+		if s.Config.Protocol == "rdp" && s.Config.Settings.RDPLegacyTextEncoding != "" {
+			p["legacy-text-encoding"] = s.Config.Settings.RDPLegacyTextEncoding
+		}
 	}
 	return p
 }

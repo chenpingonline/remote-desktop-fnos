@@ -48,7 +48,7 @@ COPY patch-nla-account-auth.py /tmp/patch-nla-account-auth.py
 RUN python3 /tmp/patch-nla-account-auth.py && make -C src/protocols/rdp -j4 && make -C src/protocols/rdp install
 COPY file-clipboard.c src/protocols/rdp/channels/file-clipboard.c
 COPY patch-file-clipboard.py /tmp/patch-file-clipboard.py
-RUN python3 /tmp/patch-file-clipboard.py && make -C src/protocols/rdp -j4 && make -C src/protocols/rdp install
+RUN python3 /tmp/patch-file-clipboard.py && make -C src/protocols/rdp -j4 LIBS="$(pkg-config --libs icu-uc)" && make -C src/protocols/rdp install
 COPY vnc-clipboard-write.patch /tmp/vnc-clipboard-write.patch
 RUN patch -p1 < /tmp/vnc-clipboard-write.patch && make -C src/protocols/vnc -j4 && make -C src/protocols/vnc install
 RUN mkdir -p /out/bin /out/lib /out/licenses && cp /opt/remote-desktop/sbin/guacd /out/bin/ && cp -aL /opt/remote-desktop/lib/*.so* /out/lib/ && cp LICENSE /out/licenses/Guacamole-LICENSE && cp NOTICE /out/licenses/Guacamole-NOTICE && dpkg-query -W > /out/dependencies.tsv && \

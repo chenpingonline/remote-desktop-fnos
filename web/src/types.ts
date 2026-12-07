@@ -34,6 +34,7 @@ export interface Connection {
     clipboard: string;
     fileClipboard?: boolean;
     vncClipboardEncoding?: string;
+    rdpLegacyTextEncoding?: string;
     certificatePolicy: string;
     authMode: string;
   };
@@ -171,6 +172,7 @@ export interface ConnectionLogin {
 }
 
 export interface ConnectionInput {
+  rdpLegacyTextEncoding?: string;
   authMode?: "password" | "none";
   wallpaper?: boolean;
   icon?: string;

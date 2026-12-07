@@ -176,3 +176,31 @@ func TestClipboardEncodingByProtocol(t *testing.T) {
 		}
 	}
 }
+
+func TestRDPLegacyTextEncoding(t *testing.T) {
+	a := testApp(t)
+	for _, tc := range []struct{ protocol, clipboard, encoding, stored, forwarded string }{
+		{"rdp", "text", "", "", ""},
+		{"rdp", "text", "CP936", "CP936", "CP936"},
+		{"rdp", "text", "CP950", "CP950", "CP950"},
+		{"rdp", "text", "CP1252", "CP1252", "CP1252"},
+		{"rdp", "disabled", "CP936", "CP936", ""},
+		{"vnc", "text", "CP936", "", ""},
+	} {
+		c := Connection{Name: "desktop", Protocol: tc.protocol, Host: "localhost", Port: 3389,
+			Settings: Settings{Clipboard: tc.clipboard, RDPLegacyTextEncoding: tc.encoding}}
+		id := object(t, call(a, "alice", "POST", "/connections", c))["id"].(string)
+		var saved Connection
+		if err := a.get("connections", id, "alice", &saved); err != nil {
+			t.Fatal(err)
+		}
+		if saved.Settings.RDPLegacyTextEncoding != tc.stored || params(&Session{Config: saved})["legacy-text-encoding"] != tc.forwarded {
+			t.Errorf("unexpected stored or forwarded legacy encoding for %+v", tc)
+		}
+	}
+	c := Connection{Name: "bad", Protocol: "rdp", Host: "localhost", Port: 3389,
+		Settings: Settings{RDPLegacyTextEncoding: "invalid"}}
+	if w := call(a, "alice", "POST", "/connections", c); w.Code != 400 {
+		t.Fatalf("unsupported code page accepted: %d", w.Code)
+	}
+}

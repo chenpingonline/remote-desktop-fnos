@@ -483,6 +483,8 @@ export async function saveConnection(p: ConnectionInput, auth?: { login: Connect
       authMode: p.authMode ?? old?.settings?.authMode ?? "password",
       wallpaper: p.wallpaper ?? old?.settings?.wallpaper,
       icon: p.icon ?? old?.settings?.icon ?? "auto",
+      rdpLegacyTextEncoding: (p.protocol || "RDP") === "RDP"
+        ? p.rdpLegacyTextEncoding ?? old?.settings?.rdpLegacyTextEncoding ?? "" : "",
       fileClipboard: (p.protocol || "RDP") === "RDP" &&
         (p.fileClipboard ?? old?.settings?.fileClipboard ?? !old),
       clipboard:

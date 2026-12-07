@@ -111,10 +111,10 @@ static void test_remote_text(endpoint* ep) {
     assert(!strcmp(message, "中文"));
 }
 
-static UINT32 advertised[2], format_count;
+static UINT32 advertised[3], format_count;
 static UINT record_formats(CliprdrClientContext* ctx, const CLIPRDR_FORMAT_LIST* r) {
     format_count = r->numFormats;
-    assert(format_count <= 2);
+    assert(format_count <= 3);
     for (UINT32 i = 0; i < format_count; i++) advertised[i] = r->formats[i].formatId;
     return CHANNEL_RC_OK;
 }
@@ -153,6 +153,51 @@ static void test_local_text(endpoint* ep) {
     request.requestedFormatId = CF_TEXT;
     assert(!guac_rdp_cliprdr_format_data_request(&ep->ctx, &request));
     assert(response_flags == CB_RESPONSE_OK && text_length == 5 && !strcmp(message, "next"));
+}
+
+static void test_legacy_text(endpoint* ep) {
+    const struct {
+        char* encoding;
+        const char* input;
+        const char* expected;
+        BYTE locale[4];
+    } cases[] = {
+        { "CP936", "你好\n", "\xc4\xe3\xba\xc3\r\n", { 4, 8, 0, 0 } },
+        { "CP950", "中文\r\n", "\xa4\xa4\xa4\xe5\r\n", { 4, 4, 0, 0 } },
+        { "CP1252", "é€", "\xe9\x80", { 9, 4, 0, 0 } },
+        { "CP1252", "中文", NULL, {0} },
+        { "CP936", "中文😀", NULL, {0} },
+        { "CP950", "A\xef\xb8\x8f", NULL, {0} }, /* variation selector */
+    };
+    guac_common_clipboard* input = ep->rdp.clipboard->clipboard;
+    ep->settings.clipboard_crlf = ep->settings.normalize_clipboard = 1;
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        ep->settings.legacy_text_encoding = cases[i].encoding;
+        guac_common_clipboard_reset(input, "text/plain");
+        guac_common_clipboard_append(input, cases[i].input, strlen(cases[i].input) + 1);
+        assert(!guac_rdp_cliprdr_send_format_list(&ep->ctx, 0));
+        assert(advertised[0] == CF_UNICODETEXT);
+        assert(format_count == (cases[i].expected ? 3 : 1));
+        if (cases[i].expected) assert(advertised[1] == CF_TEXT && advertised[2] == CF_LOCALE);
+        CLIPRDR_FORMAT_DATA_REQUEST request = { .requestedFormatId = CF_TEXT };
+        assert(!guac_rdp_cliprdr_format_data_request(&ep->ctx, &request));
+        if (cases[i].expected) {
+            assert(response_flags == CB_RESPONSE_OK && text_length == strlen(cases[i].expected) + 1);
+            assert(!memcmp(message, cases[i].expected, text_length));
+        } else assert(response_flags == CB_RESPONSE_FAIL && !text_length);
+        if (!strcmp(cases[i].input, "中文😀")) {
+            const BYTE unicode[] = { 0x2d, 0x4e, 0x87, 0x65, 0x3d, 0xd8, 0x00, 0xde, 0, 0 };
+            request.requestedFormatId = CF_UNICODETEXT;
+            assert(!guac_rdp_cliprdr_format_data_request(&ep->ctx, &request));
+            assert(response_flags == CB_RESPONSE_OK && text_length == sizeof(unicode));
+            assert(!memcmp(message, unicode, sizeof(unicode)));
+        }
+        request.requestedFormatId = CF_LOCALE;
+        assert(!guac_rdp_cliprdr_format_data_request(&ep->ctx, &request));
+        if (cases[i].expected) {
+            assert(response_flags == CB_RESPONSE_OK && text_length == 4 && !memcmp(message, cases[i].locale, 4));
+        } else assert(response_flags == CB_RESPONSE_FAIL && !text_length);
+    }
 }
 
 int main(void) {
@@ -243,10 +288,11 @@ int main(void) {
     assert(!strcmp(message, "00000003:rejected"));
 
     test_local_text(&b);
+    test_legacy_text(&b);
     test_remote_text(&b); /* Text only */
     test_remote_text(&a); /* Files and text */
     guac_rdp_clipboard_free(a.rdp.clipboard);
     guac_rdp_clipboard_free(b.rdp.clipboard);
     assert(!rmdir(src) && !rmdir(dst) && !rmdir(root));
-    puts("CLIPRDR copy/paste verified: superseded replies, Unicode and ASCII offers, staged text, multi-file, empty file, multi-range bytes, expired source and owner isolation.");
+    puts("CLIPRDR copy/paste verified: superseded replies, Unicode and ASCII offers, CP936/950/1252 text and locale, lossless fallback, staged text, multi-file, empty file, multi-range bytes, expired source and owner isolation.");
 }

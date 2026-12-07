@@ -714,6 +714,16 @@ func (a *App) writeObject(w http.ResponseWriter, r *http.Request, u User, kind, 
 				c.Settings.Clipboard = "text"
 			}
 		}
+		if c.Protocol == "rdp" {
+			switch c.Settings.RDPLegacyTextEncoding {
+			case "", "CP936", "CP950", "CP1252":
+			default:
+				fail(w, 400, "INVALID_SETTINGS", "不支持的 RDP 旧式文本编码")
+				return
+			}
+		} else {
+			c.Settings.RDPLegacyTextEncoding = ""
+		}
 		if c.Protocol != "vnc" {
 			c.Settings.VNCClipboardEncoding = ""
 		} else if enc := c.Settings.VNCClipboardEncoding; enc != "" && enc != "UTF-8" && enc != "ISO8859-1" {
