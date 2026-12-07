@@ -125,7 +125,7 @@ function updateSettingsBounds() {
 }
 watch(settingsOpen, (open) => { if (open) nextTick(updateSettingsBounds); });
 watch(() => props.active, (active) => {
-  if (active === false) { ++pasteGeneration; closeTools(); clipboardOpen.value = false; release(); }
+  if (active === false) { leaveCanvas(); closeTools(); clipboardOpen.value = false; }
   else if (props.fileClipboard && fileOffer()) nextTick(() => canvas.value?.focus({ preventScroll: true }));
 });
 const contentLabelId = useId();
@@ -179,8 +179,7 @@ function showTools() { clearTimeout(toolsTimer); wakeHandle(); toolsOpen.value =
 function closeTools() { toolsOpen.value = false; settingsOpen.value = false; fadeHandleLater(); }
 function operateDesktop() {
   closeTools();
-  // A click may return to an already-focused canvas (no focus event).
-  syncLocalClipboard();
+  if (props.protocol === "vnc") syncLocalClipboard();
 }
 function closeToolsAndFocus() {
   closeTools();
@@ -371,9 +370,11 @@ async function fullscreen() {
     error.value = "浏览器未允许全屏，请在独立标签页重试";
   }
 }
+let useRemoteClipboard = false;
 let clipboardQueue = Promise.resolve(), clipboardRevision = 0;
 const clipboardTransfers = new Set<() => void>();
 function stopClipboard() {
+  useRemoteClipboard = false;
   ++clipboardRevision;
   for (const cancel of clipboardTransfers) cancel();
   clipboardTransfers.clear();
@@ -396,9 +397,14 @@ function canvasActive() {
 function clipboardActive() { return props.clipboard && canvasActive(); }
 
 let copyGestureAt = 0;
-function leaveWorkspace() {
+function leaveCanvas() {
+  useRemoteClipboard = false;
+  ++clipboardRevision;
   ++pasteGeneration;
   release();
+}
+function leaveWorkspace() {
+  leaveCanvas();
   clearFileOffer();
   copyGestureAt = 0;
 }
@@ -530,7 +536,7 @@ function transferText(value: string, paste = false) {
   clipboardQueue = operation.catch((e) => { if (!closed) setClipboardInfo(String(e.message || e), true); });
 }
 async function syncLocalClipboard() {
-  if (!clipboardActive() || (props.fileClipboard && fileOffer())) return;
+  if (useRemoteClipboard || !clipboardActive() || (props.fileClipboard && fileOffer())) return;
   const revision = ++clipboardRevision;
   try {
     const value = await navigator.clipboard.readText();
@@ -560,6 +566,7 @@ function pasteText(event: ClipboardEvent) {
     setClipboardInfo("仅支持文字剪贴板", true);
     return;
   }
+  useRemoteClipboard = false;
   text.value = event.clipboardData.getData("text/plain");
   transferText(text.value, true);
 }
@@ -603,6 +610,14 @@ function clipboardShortcut(event: KeyboardEvent) {
     copyGestureAt = Date.now();
   }
   const offer = props.fileClipboard && fileOffer();
+  if (paste && useRemoteClipboard && (!offer || offer.source === props.sessionId)) {
+    // A copy/cut inside this focused RDP desktop belongs to the remote app.
+    // Its native clipboard can already be pasted, even before text reaches us.
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (!event.repeat) special([remotePasteKey(), 0x76]);
+    return;
+  }
   if (paste && offer) {
     event.preventDefault();
     event.stopImmediatePropagation();
@@ -630,6 +645,11 @@ function clipboardShortcut(event: KeyboardEvent) {
     event.preventDefault();
     event.stopImmediatePropagation();
     if (event.repeat) return;
+    if (props.protocol === "rdp" && props.clipboard) {
+      useRemoteClipboard = true;
+      ++clipboardRevision;
+      ++pasteGeneration;
+    }
     if (props.protocol === "rdp" && props.clipboard && key === "c" && !navigator.clipboard?.writeText)
       copyRdpSelection(mapped);
     else special([mapped, key.charCodeAt(0)]);
@@ -655,6 +675,7 @@ async function receiveRemoteText(value: string) {
   }
 }
 function sendText() {
+  useRemoteClipboard = false;
   clearFileOffer();
   lastRemoteText = undefined;
   canvas.value?.focus({ preventScroll: true });
@@ -738,7 +759,16 @@ onMounted(async () => {
         client.sendAck(stream.index, "不支持该类型", 256);
         return;
       }
-      receiveClipboard(stream, receiveRemoteText);
+      if (props.protocol === "rdp") {
+        // A remote menu copy announces text before the payload arrives.
+        // Paste can use the remote clipboard immediately. A later copy or
+        // focus change invalidates these bytes for local synchronisation.
+        const revision = ++clipboardRevision;
+        if (clipboardActive()) useRemoteClipboard = true;
+        receiveClipboard(stream, value => {
+          if (revision === clipboardRevision) void receiveRemoteText(value);
+        });
+      } else receiveClipboard(stream, receiveRemoteText);
     };
     keyboard = new Guacamole.Keyboard(canvas.value);
     keyboard.onkeydown = (k: number) => {
@@ -888,7 +918,7 @@ onBeforeUnmount(() => {
       :class="{ 'remote-canvas-fit': zoom === 'fit' || zoom === 'fill' }"
       aria-label="远程桌面画布"
       @pointerdown="operateDesktop"
-      @blur="release"
+      @blur="leaveCanvas"
       @focus="syncLocalClipboard"
       @keydown.capture="clipboardShortcut"
       @paste.capture="pasteText"

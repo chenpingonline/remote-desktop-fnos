@@ -31,8 +31,29 @@ typedef struct file_clipboard {
     pthread_mutex_t target_lock;
     UINT32 sent_lists, received_lists, waiting_list;
     UINT32 text_id;
+    /* Last announced text, protected by the RDP message lock. */
+    char* offered_text;
+    int offered_length, offered_ascii;
     char waiting[99];
 } file_clipboard;
+
+/* A delayed paste may request the previous offer while a browser stream is
+ * still arriving. Publish only complete streams, under the RDP message lock. */
+static void snapshot_text(guac_rdp_clipboard* cb) {
+    file_clipboard* f = cb->files;
+    guac_common_clipboard* input = cb->clipboard;
+    pthread_mutex_lock(&input->lock);
+    f->offered_length = input->length;
+    memcpy(f->offered_text, input->buffer, input->length);
+    pthread_mutex_unlock(&input->lock);
+    f->offered_ascii = 1;
+    for (int i = 0; i < f->offered_length; i++) {
+        if ((unsigned char)f->offered_text[i] >= 0x80) {
+            f->offered_ascii = 0;
+            break;
+        }
+    }
+}
 
 static void snapshot_close(file_snapshot* s) {
     if (s->fp) fclose(s->fp);

@@ -22,9 +22,14 @@ replace("channels/cliprdr.h", "    UINT requested_format;", "    UINT requested_
 c = "channels/cliprdr.c"
 replace(c, "#include <assert.h>", '#include "file-clipboard.c"\n\n#include <assert.h>')
 replace(c, ".generalFlags = CB_USE_LONG_FORMAT_NAMES", ".generalFlags = CB_USE_LONG_FORMAT_NAMES | (file_directory(clipboard) ? CB_STREAM_FILECLIP_ENABLED | CB_FILECLIP_NO_FILE_PATHS : 0)")
-replace(c, "    /* Prefer Unicode (in this case, UTF-16) */", '''
+# CLIPRDR data replies carry no format ID. Text-only sessions need the same
+# one-outstanding-request rule as sessions which also redirect files.
+path = root / c
+src = path.read_text()
+begin = src.index("    /* Prefer Unicode (in this case, UTF-16) */")
+end = src.index("\n}", begin)
+replace(c, src[begin:end], '''    file_clipboard* f = clipboard->files;
     if (file_directory(clipboard)) {
-        file_clipboard* f = clipboard->files;
         target_cancel(f);
         int had_files = f->source_path || f->file_format;
         source_clear(f);
@@ -37,28 +42,28 @@ replace(c, "    /* Prefer Unicode (in this case, UTF-16) */", '''
                 break;
             }
         }
-        UINT32 wanted = f->file_format;
-        if (wanted) file_event(clipboard, "pending");
-        else {
-            if (had_files) file_event(clipboard, "clear");
-            if (!rdp_client->settings->disable_copy) {
-                if (guac_rdp_cliprdr_format_supported(format_list, CF_UNICODETEXT)) wanted = CF_UNICODETEXT;
-                else if (guac_rdp_cliprdr_format_supported(format_list, CF_TEXT)) wanted = CF_TEXT;
-            }
-        }
-        /* FormatDataResponse has no request ID. Drain any outstanding request
-         * before issuing one for the replacement clipboard generation. */
-        if (f->format_pending) {
-            f->superseded = 1;
-            f->queued_format = wanted;
-            return CHANNEL_RC_OK;
-        }
-        if (!wanted) return CHANNEL_RC_OK;
-        f->format_pending = 1;
-        return guac_rdp_cliprdr_send_format_data_request(cliprdr, wanted);
+        if (f->file_format) file_event(clipboard, "pending");
+        else if (had_files) file_event(clipboard, "clear");
     }
 
-    /* Prefer Unicode (in this case, UTF-16) */''')
+    UINT32 wanted = f->file_format;
+    if (!wanted && !rdp_client->settings->disable_copy) {
+        if (guac_rdp_cliprdr_format_supported(format_list, CF_UNICODETEXT)) wanted = CF_UNICODETEXT;
+        else if (guac_rdp_cliprdr_format_supported(format_list, CF_TEXT)) wanted = CF_TEXT;
+    }
+    if (f->format_pending) {
+        f->superseded = 1;
+        f->queued_format = wanted;
+        return CHANNEL_RC_OK;
+    }
+    if (!wanted) return CHANNEL_RC_OK;
+    return guac_rdp_cliprdr_send_format_data_request(cliprdr, wanted);
+''')
+replace(c, "    clipboard->requested_format = format;", """    clipboard->requested_format = format;
+    clipboard->files->format_pending = 1;""")
+replace(c, "    clipboard->cliprdr = NULL;", """    clipboard->files->format_pending = 0;
+    clipboard->files->superseded = 0;
+    clipboard->cliprdr = NULL;""")
 replace(c, "    guac_iconv_write* remote_writer;", '''
     if (file_directory(clipboard) && format_data_request->requestedFormatId == FILE_FORMAT)
         return file_descriptors_requested(cliprdr);
@@ -68,19 +73,18 @@ replace(c, "    guac_iconv_write* remote_writer;", '''
     }
     guac_iconv_write* remote_writer;''')
 replace(c, "    /* Ignore received data if copy has been disabled */", '''
-    if (file_directory(clipboard)) {
-        file_clipboard* f = clipboard->files;
-        if (!f->format_pending) return CHANNEL_RC_OK;
-        f->format_pending = 0;
-        if (f->superseded) {
-            f->superseded = 0;
-            if (!f->queued_format) return CHANNEL_RC_OK;
-            f->format_pending = 1;
-            return guac_rdp_cliprdr_send_format_data_request(cliprdr, f->queued_format);
-        }
-        if (f->file_format && clipboard->requested_format == f->file_format)
-            return source_descriptors(cliprdr, format_data_response);
+    file_clipboard* f = clipboard->files;
+    if (!f->format_pending) return CHANNEL_RC_OK;
+    f->format_pending = 0;
+    if (f->superseded) {
+        f->superseded = 0;
+        if (!f->queued_format) return CHANNEL_RC_OK;
+        return guac_rdp_cliprdr_send_format_data_request(cliprdr, f->queued_format);
     }
+    if (f->file_format && clipboard->requested_format == f->file_format)
+        return source_descriptors(cliprdr, format_data_response);
+    if (!(format_data_response->common.msgFlags & CB_RESPONSE_OK))
+        return CHANNEL_RC_OK;
     /* Ignore received data if copy has been disabled */''')
 replace(c, "    cliprdr->MonitorReady =", '''    if (file_directory(clipboard)) {
         cliprdr->ServerFileContentsRequest = file_requested;
@@ -89,11 +93,13 @@ replace(c, "    cliprdr->MonitorReady =", '''    if (file_directory(clipboard)) 
     cliprdr->ServerFormatListResponse = clipboard_list_ack;
     cliprdr->MonitorReady =''')
 replace(c, "    clipboard->client = client;", '''    clipboard->files = guac_mem_zalloc(sizeof(file_clipboard));
+    clipboard->files->offered_text = guac_mem_alloc(GUAC_COMMON_CLIPBOARD_MAX_LENGTH);
     pthread_mutex_init(&clipboard->files->target_lock, NULL);
     clipboard->client = client;''')
 replace(c, "    guac_common_clipboard_free(clipboard->clipboard);", '''    source_clear(clipboard->files);
     snapshot_close(&clipboard->files->target);
     pthread_mutex_destroy(&clipboard->files->target_lock);
+    guac_mem_free(clipboard->files->offered_text);
     guac_mem_free(clipboard->files);
     guac_common_clipboard_free(clipboard->clipboard);''')
 replace(c, "    /* Handle any future \"blob\" and \"end\" instructions", '''    if (!strcmp(mimetype, FILE_MIME)) {
@@ -120,9 +126,30 @@ replace(c, "send_format_list(CliprdrClientContext* cliprdr)", "send_format_list(
 replace(c, "send_format_list(cliprdr);", "send_format_list(cliprdr, 0);")
 replace(c, "    int retval = cliprdr->ClientFormatList(cliprdr, &format_list);", """
     file_clipboard* f = clipboard->files;
+    snapshot_text(clipboard);
+    format_list.numFormats = f->offered_ascii ? 2 : 1;
     target_clear(f, text_id);
     int retval = cliprdr->ClientFormatList(cliprdr, &format_list);
     if (retval) list_send_failed(f);""")
+# CF_TEXT depends on the receiver's ANSI code page. Advertise it only for
+# ASCII, which is identical across those code pages.
+replace(c, "{ .formatId = CF_TEXT },\n            { .formatId = CF_UNICODETEXT }",
+        "{ .formatId = CF_UNICODETEXT },\n            { .formatId = CF_TEXT }")
+replace(c, "    const char* input = clipboard->clipboard->buffer;", "")
+replace(c, "    BYTE* start = (BYTE*) output;", """    pthread_mutex_lock(&rdp_client->message_lock);
+    file_clipboard* f = clipboard->files;
+    if (format_data_request->requestedFormatId == CF_TEXT && !f->offered_ascii) {
+        CLIPRDR_FORMAT_DATA_RESPONSE failed = { .common.msgFlags = CB_RESPONSE_FAIL };
+        UINT result = cliprdr->ClientFormatDataResponse(cliprdr, &failed);
+        pthread_mutex_unlock(&rdp_client->message_lock);
+        guac_mem_free(output);
+        return result;
+    }
+    const char* input = f->offered_text;
+    BYTE* start = (BYTE*) output;""")
+replace(c, "local_reader, &input, clipboard->clipboard->length,", "local_reader, &input, f->offered_length,")
+replace(c, "    pthread_mutex_lock(&(rdp_client->message_lock));\n    UINT result = cliprdr->ClientFormatDataResponse",
+        "    UINT result = cliprdr->ClientFormatDataResponse")
 replace(c, "guac_rdp_cliprdr_send_format_list(clipboard->cliprdr);", """
         UINT32 id = (UINT32)(uintptr_t)stream->data;
         if (guac_rdp_cliprdr_send_format_list(clipboard->cliprdr, id) && id)

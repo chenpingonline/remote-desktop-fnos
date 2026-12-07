@@ -11,6 +11,9 @@ const encode = (...parts: (string | number)[]) => parts.map(p => `${Array.from(S
 const workspacePreview = new URLSearchParams(location.search).has('workspace');
 const filePreview = new URLSearchParams(location.search).has('files');
 const fileMime = 'application/x-fnos-rdp-files';
+const textPreview = new URLSearchParams(location.search).has('text-clipboard');
+const textTrace: string[] = [];
+(window as any).__textTrace = textTrace;
 const fileTrace: string[] = [];
 (window as any).__fileTrace = fileTrace;
 const mockConnections = ['台式电脑', 'MacBook Pro', '测试服务器'].map((name, i) => ({ id: `preview-${i}`, name, protocol: new URLSearchParams(location.search).has('rdp') ? 'rdp' : 'vnc', host: '127.0.0.1', port: 5900, credentialId: 'saved', settings: { clipboard: 'text', fileClipboard: filePreview } }));
@@ -78,10 +81,18 @@ const NativeSocket = window.WebSocket;
   readyState = 0; protocol = 'guacamole'; onopen: any; onmessage: any; onclose: any; onerror: any;
   constructor(url: string, protocols: string[]) {
     if (!url.includes('/session-preview-tunnel')) return new NativeSocket(url, protocols);
+    if (textPreview) {
+      (window as any).__beginRemoteText = () => this.push(encode('clipboard', 92, 'text/plain'));
+      (window as any).__finishRemoteText = (value: string) => {
+        const bytes = new TextEncoder().encode(value);
+        this.push(encode('blob', 92, btoa(String.fromCharCode(...bytes))) + encode('end', 92));
+      };
+    }
     setTimeout(() => { this.readyState = 1; this.onopen?.(new Event('open'));
       this.push(encode('', 'preview') + (previewParams.has('failed') ? '' : renderFrame(innerWidth, innerHeight)));
     }, 30);
   }
+  textId?: string;
   fileStream?: string;
   installed = false;
   clipboardEvent(text: string) {
@@ -97,6 +108,16 @@ const NativeSocket = window.WebSocket;
         displayRequests.push({ width, height, time: Date.now() });
         if (previewParams.has('ignore-resize') || previewParams.has('failed')) return;
         setTimeout(() => this.push(renderFrame(width, height)), Number(previewParams.get('resize-delay')) || 20);
+      } else if (textPreview && op === 'key' && args[1] === '1' && ['99', '120', '118'].includes(args[0])) {
+        textTrace.push(args[0] === '118' ? 'paste' : 'copy');
+      } else if (textPreview && op === 'clipboard' && args[1].startsWith('text/plain;fnos-id=')) {
+        this.textId = args[1].split('=')[1];
+      } else if (textPreview && op === 'blob' && this.textId) {
+        textTrace.push('offer:' + new TextDecoder().decode(Uint8Array.from(atob(args[1]), c => c.charCodeAt(0))));
+      } else if (textPreview && op === 'end' && this.textId) {
+        const status = btoa(this.textId + ':ok');
+        this.textId = undefined;
+        setTimeout(() => this.push(encode('clipboard', 91, 'application/x-fnos-rdp-text-status') + encode('blob', 91, status) + encode('end', 91)), 0);
       } else if (filePreview && op === 'key' && args[1] === '1') {
         if (args[0] === '99') {
           fileTrace.push('copy');
@@ -141,7 +162,7 @@ if (workspacePreview) {
   };
   await (window as any).__openPreview(0);
 } else createApp({ render: () => {
-  const desktop = h(Desktop, { sessionId: 'design-preview', name: 'win', protocol: 'rdp', clipboard: true });
+  const desktop = h(Desktop, { sessionId: 'design-preview', name: 'win', protocol: 'rdp', clipboard: true, active: true });
   return previewParams.has('overlay')
     ? h('section', { class: 'fixed inset-0 flex flex-col', 'aria-label': '模拟远程会话工作区' }, [
       h('header', { class: 'h-11 shrink-0 bg-surface px-3' }, '模拟会话标签栏'),

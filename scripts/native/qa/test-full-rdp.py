@@ -159,27 +159,26 @@ try:
             result = subprocess.run(selection + ['-out'], env=desktop_env,
                                     capture_output=True, check=True, timeout=3)
             assert result.stdout == latest, (index, result.stdout)
-        print('10 consecutive confirmed text offers matched the remote clipboard', flush=True)
-        reply = ('从远端返回' + ('𠀀🚀' if supplementary else '')).encode()
-        subprocess.run(selection + ['-in'], input=reply, env=desktop_env,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
-        stream = None
-        received = bytearray()
-        deadline = time.monotonic() + 15
-        while time.monotonic() < deadline:
-            msg = read()
-            if msg[0] == 'sync':
-                send('sync', msg[1])
-            elif msg[0] == 'clipboard' and msg[2] == 'text/plain':
-                stream = msg[1]
-                received.clear()
-            elif msg[0] == 'blob' and msg[1] == stream:
-                received.extend(base64.b64decode(msg[2]))
-            elif msg[0] == 'end' and msg[1] == stream and received == reply:
-                break
-        else:
-            raise AssertionError('Unicode text did not return from the XRDP clipboard')
-        print('XRDP clipboard passed in both directions, supplementary characters:', supplementary, flush=True)
+            reply = (f'{index:02d} 从远端返回' + ('𠀀🚀' if supplementary else '')).encode()
+            subprocess.run(selection + ['-in'], input=reply, env=desktop_env,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+            stream = None
+            received = bytearray()
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:
+                msg = read()
+                if msg[0] == 'sync':
+                    send('sync', msg[1])
+                elif msg[0] == 'clipboard' and msg[2] == 'text/plain':
+                    stream = msg[1]
+                    received.clear()
+                elif msg[0] == 'blob' and msg[1] == stream:
+                    received.extend(base64.b64decode(msg[2]))
+                elif msg[0] == 'end' and msg[1] == stream and received == reply:
+                    break
+            else:
+                raise AssertionError('Unicode text did not return from the XRDP clipboard')
+        print('10 bidirectional XRDP clipboard rounds matched, supplementary characters:', supplementary, flush=True)
     c.close()
 except BaseException:
     for path in root.glob('*.log'):

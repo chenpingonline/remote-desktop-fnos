@@ -15,7 +15,8 @@ static UINT32 expected_length;
 static BYTE descriptors[4 + 2 * DESCRIPTOR_SIZE];
 
 void observe_message(guac_common_clipboard* msg, guac_client* client) {
-    assert(!strcmp(msg->mimetype, FILE_MIME) || !strcmp(msg->mimetype, "application/x-fnos-rdp-text-status"));
+    assert(!strcmp(msg->mimetype, "text/plain") || !strcmp(msg->mimetype, FILE_MIME) ||
+            !strcmp(msg->mimetype, "application/x-fnos-rdp-text-status"));
     assert((size_t)msg->length < sizeof(message));
     memcpy(message, msg->buffer, msg->length);
     message[msg->length] = 0;
@@ -69,6 +70,91 @@ static void setup(endpoint* ep, char* dir) {
     ep->ctx.ClientFormatDataResponse = verify_descriptors;
     ep->ctx.ClientFileContentsResponse = verify_range;
 }
+static UINT32 requested_text_format;
+static unsigned text_requests;
+static UINT request_text(CliprdrClientContext* ctx, const CLIPRDR_FORMAT_DATA_REQUEST* r) {
+    requested_text_format = r->requestedFormatId;
+    text_requests++;
+    return CHANNEL_RC_OK;
+}
+static void test_remote_text(endpoint* ep) {
+    CLIPRDR_FORMAT unicode = { .formatId = CF_UNICODETEXT }, ansi = { .formatId = CF_TEXT };
+    CLIPRDR_FORMAT_LIST list = { .numFormats = 1, .formats = &unicode };
+    BYTE utf16[] = { 0x2d, 0x4e, 0x87, 0x65, 0, 0 };
+    BYTE ansi_text[] = "new text";
+    CLIPRDR_FORMAT_DATA_RESPONSE data = {
+        .common = { .msgFlags = CB_RESPONSE_OK, .dataLen = sizeof(utf16) },
+        .requestedFormatData = utf16
+    };
+    ep->settings.disable_copy = 0;
+    ep->ctx.ClientFormatDataRequest = request_text;
+    text_requests = 0;
+    message[0] = 0;
+    assert(!guac_rdp_cliprdr_format_list(&ep->ctx, &list));
+    assert(text_requests == 1 && requested_text_format == CF_UNICODETEXT);
+    /* Leaving a previous file offer can also emit a file-clear event. */
+    assert(!*message || !strcmp(message, "clear"));
+    message[0] = 0;
+    list.formats = &ansi;
+    assert(!guac_rdp_cliprdr_format_list(&ep->ctx, &list));
+    assert(!guac_rdp_cliprdr_format_data_response(&ep->ctx, &data));
+    assert(!*message && text_requests == 2 && requested_text_format == CF_TEXT);
+    data.common.dataLen = sizeof(ansi_text);
+    data.requestedFormatData = ansi_text;
+    assert(!guac_rdp_cliprdr_format_data_response(&ep->ctx, &data));
+    assert(!strcmp(message, "new text"));
+    list.formats = &unicode;
+    assert(!guac_rdp_cliprdr_format_list(&ep->ctx, &list));
+    data.common.dataLen = sizeof(utf16);
+    data.requestedFormatData = utf16;
+    assert(!guac_rdp_cliprdr_format_data_response(&ep->ctx, &data));
+    assert(!strcmp(message, "中文"));
+}
+
+static UINT32 advertised[2], format_count;
+static UINT record_formats(CliprdrClientContext* ctx, const CLIPRDR_FORMAT_LIST* r) {
+    format_count = r->numFormats;
+    assert(format_count <= 2);
+    for (UINT32 i = 0; i < format_count; i++) advertised[i] = r->formats[i].formatId;
+    return CHANNEL_RC_OK;
+}
+static UINT response_flags, text_length;
+static UINT record_text(CliprdrClientContext* ctx, const CLIPRDR_FORMAT_DATA_RESPONSE* r) {
+    assert(r->common.dataLen < sizeof(message));
+    response_flags = r->common.msgFlags;
+    if (r->common.dataLen) memcpy(message, r->requestedFormatData, r->common.dataLen);
+    text_length = r->common.dataLen;
+    return CHANNEL_RC_OK;
+}
+static void test_local_text(endpoint* ep) {
+    guac_rdp_clipboard* cb = ep->rdp.clipboard;
+    guac_common_clipboard* input = cb->clipboard;
+    ep->settings.disable_paste = 0;
+    ep->ctx.ClientFormatList = record_formats;
+    ep->ctx.ClientFormatDataResponse = record_text;
+    CLIPRDR_FORMAT_DATA_REQUEST request = { .requestedFormatId = CF_TEXT };
+    guac_common_clipboard_reset(input, "text/plain");
+    guac_common_clipboard_append(input, "中文", sizeof("中文"));
+    assert(!guac_rdp_cliprdr_send_format_list(&ep->ctx, 0));
+    BYTE unicode[] = { 0x2d, 0x4e, 0x87, 0x65, 0, 0 };
+    assert(!guac_rdp_cliprdr_format_data_request(&ep->ctx, &request));
+    assert(response_flags == CB_RESPONSE_FAIL && format_count == 1 && advertised[0] == CF_UNICODETEXT);
+
+    /* A new browser stream is in progress while the remote app pastes. */
+    guac_common_clipboard_reset(input, "text/plain");
+    guac_common_clipboard_append(input, "next", 4);
+    request.requestedFormatId = CF_UNICODETEXT;
+    assert(!guac_rdp_cliprdr_format_data_request(&ep->ctx, &request));
+    assert(response_flags == CB_RESPONSE_OK && text_length == sizeof(unicode));
+    assert(!memcmp(message, unicode, sizeof(unicode)));
+    guac_common_clipboard_append(input, "", 1);
+    assert(!guac_rdp_cliprdr_send_format_list(&ep->ctx, 0));
+    assert(format_count == 2 && advertised[0] == CF_UNICODETEXT && advertised[1] == CF_TEXT);
+    request.requestedFormatId = CF_TEXT;
+    assert(!guac_rdp_cliprdr_format_data_request(&ep->ctx, &request));
+    assert(response_flags == CB_RESPONSE_OK && text_length == 5 && !strcmp(message, "next"));
+}
+
 int main(void) {
     char root[] = "/tmp/rdp-test-XXXXXX";
     assert(mkdtemp(root));
@@ -156,8 +242,11 @@ int main(void) {
     clipboard_list_ack(&b.ctx, &ack);
     assert(!strcmp(message, "00000003:rejected"));
 
+    test_local_text(&b);
+    test_remote_text(&b); /* Text only */
+    test_remote_text(&a); /* Files and text */
     guac_rdp_clipboard_free(a.rdp.clipboard);
     guac_rdp_clipboard_free(b.rdp.clipboard);
     assert(!rmdir(src) && !rmdir(dst) && !rmdir(root));
-    puts("CLIPRDR copy/paste verified: unicode, multi-file, empty file, multi-range bytes, expired source and owner isolation.");
+    puts("CLIPRDR copy/paste verified: superseded replies, Unicode and ASCII offers, staged text, multi-file, empty file, multi-range bytes, expired source and owner isolation.");
 }
