@@ -104,37 +104,35 @@ function openSearch() {
       </RouterLink>
     </nav>
 
-    <div class="flex-none border-t border-sidebar-line px-2.5 py-3">
+    <div class="flex-none border-t border-sidebar-line px-2.5 py-2.5">
       <form
         v-if="backend.user?.remote"
         method="post"
         action="/app/remote-desktop/remote-login/logout"
-        class="mb-2.5 flex items-center justify-between gap-2 rounded-[10px] border border-sidebar-line bg-sidebar-soft/70 px-2.5 py-2"
+        class="mb-1.5 flex items-center justify-between gap-2 px-1.5 pb-1.5"
       >
         <div class="flex min-w-0 items-center gap-2">
-          <span
-            class="grid h-6 w-6 flex-none place-items-center rounded-full bg-accent/70 text-ui-11 font-semibold uppercase text-accent-ink"
-            aria-hidden="true"
-          >
-            {{ (backend.user.name || '?').slice(0, 1) }}
-          </span>
-          <span class="truncate text-ui-12 font-semibold text-sidebar-text" :title="backend.user.name">
+          <span class="h-[7px] w-[7px] flex-none rounded-full bg-success" aria-hidden="true"></span>
+          <span class="truncate text-ui-13 font-semibold text-sidebar-text" :title="backend.user.name">
             {{ backend.user.name }}
           </span>
         </div>
         <button
           type="submit"
-          class="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-ui-11 font-medium text-danger transition-colors hover:bg-danger-soft"
+          title="退出登录"
+          aria-label="退出登录"
+          class="inline-flex h-7 w-7 flex-none items-center justify-center rounded-[7px] text-danger transition-colors hover:bg-danger-soft"
         >
-          <LogOut :size="12" aria-hidden="true" />退出登录
+          <LogOut :size="15" :stroke-width="2" aria-hidden="true" />
         </button>
       </form>
-      <div class="flex items-center justify-between gap-2 px-1.5 py-0.5" aria-label="应用版本">
-        <div class="flex items-center gap-2">
-          <Monitor :size="16" :stroke-width="1.8" class="flex-none text-sidebar-muted" aria-hidden="true" />
-          <span class="text-ui-12 font-semibold text-sidebar-text">远程桌面</span>
-        </div>
-        <span class="text-ui-10 tabular-nums text-sidebar-faint">版本 {{ backend.capabilities.version || '—' }}</span>
+      <div
+        class="flex items-center justify-between gap-2 px-1.5 text-ui-11 text-sidebar-faint"
+        :class="backend.user?.remote ? 'border-t border-sidebar-line pt-2' : 'py-0.5'"
+        aria-label="应用版本"
+      >
+        <span>远程桌面</span>
+        <span class="tabular-nums">v{{ backend.capabilities.version || '—' }}</span>
       </div>
     </div>
   </aside>
