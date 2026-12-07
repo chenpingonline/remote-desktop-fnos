@@ -319,3 +319,18 @@ func TestSettingsAdministratorAndPersistence(t *testing.T) {
 		t.Fatal("limits not updated")
 	}
 }
+
+func TestRecentIssuesExcludeRoutineAndOtherOwners(t *testing.T) {
+	a := testApp(t)
+	a.audit("alice", "SESSION_REMOTE_ACCESS_DENIED", "desktop")
+	for _, action := range []string{"SESSION_IDLE_TIMEOUT", "SESSION_USER_CLOSED", "UPDATE_LIMITS", "SESSION_CREATED", "SESSION_MAX_DURATION"} {
+		a.audit("alice", action, "routine")
+	}
+	a.audit("alice", "WAKE_FAILED", "wake")
+	a.audit("bob", "SESSION_IO_ERROR", "private")
+	result := object(t, call(a, "alice", "GET", "/audit-events?filter=issues&limit=2", nil))
+	items := result["items"].([]any)
+	if len(items) != 2 || items[0].(map[string]any)["objectId"] != "wake" || items[1].(map[string]any)["objectId"] != "desktop" {
+		t.Fatal(items)
+	}
+}

@@ -438,7 +438,13 @@ func (a *App) route(w http.ResponseWriter, r *http.Request, u User, p string) {
 	}
 	if p == "/audit-events" && method == "GET" {
 		l, o := page(r)
-		rows, e := a.db.Query("SELECT id,action,object_id,created_at FROM audit_events WHERE owner=? ORDER BY created_at DESC LIMIT ? OFFSET ?", u.UID, l, o)
+		query := "SELECT id,action,object_id,created_at FROM audit_events WHERE owner=?"
+		if r.URL.Query().Get("filter") == "issues" {
+			query += ` AND (action='WAKE_FAILED' OR (action GLOB 'SESSION_*' AND action NOT IN (
+                'SESSION_CREATED','SESSION_USER_CLOSED','SESSION_CANCELLED','SESSION_IDLE_TIMEOUT',
+                'SESSION_MAX_DURATION','SESSION_PERMISSION_REVOKED','SESSION_APP_STOP')))`
+		}
+		rows, e := a.db.Query(query+" ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?", u.UID, l, o)
 		if e != nil {
 			fail(w, 500, "STORE_ERROR", "读取操作记录失败")
 			return
@@ -447,8 +453,15 @@ func (a *App) route(w http.ResponseWriter, r *http.Request, u User, p string) {
 		items := []map[string]string{}
 		for rows.Next() {
 			var id, action, obj, at string
-			rows.Scan(&id, &action, &obj, &at)
+			if err := rows.Scan(&id, &action, &obj, &at); err != nil {
+				fail(w, 500, "STORE_ERROR", "读取操作记录失败")
+				return
+			}
 			items = append(items, map[string]string{"id": id, "action": action, "objectId": obj, "createdAt": at})
+		}
+		if err := rows.Err(); err != nil {
+			fail(w, 500, "STORE_ERROR", "读取操作记录失败")
+			return
 		}
 		respond(w, 200, map[string]any{"items": items})
 		return

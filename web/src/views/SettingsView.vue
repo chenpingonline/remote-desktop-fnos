@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
 import { Sun, Moon, Laptop, Check, Zap, RefreshCw, Heart } from "lucide-vue-next";
+import DiagnosticsSettings from "../components/DiagnosticsSettings.vue";
 import RemoteLoginSettings from "../components/RemoteLoginSettings.vue";
 import PageToolbar from "../components/PageToolbar.vue";
 import BaseModal from "../components/BaseModal.vue";
@@ -11,18 +12,14 @@ import {
   state,
   allPages,
   rawConnection,
-  refreshWorkspace,
 } from "../stores/app";
 import { defaultSettings, uiFontLimits } from "../data/seed";
-import { api } from "../api";
 import { toast } from "../stores/ui";
 import type { AccentName, ThemeMode, Density, PaletteName } from "../types";
 import "../assets/native-desktop.css";
 const activeTab = ref("general"),
-  busy = ref(false),
   trusts = ref<any[]>([]),
   selected = ref<any>(null);
-const limits = ref<any>(null);
 const tabs = [
   { id: "general", label: "通用" },
   { id: "appearance", label: "外观" },
@@ -103,24 +100,6 @@ function resetFont() {
 }
 async function reload() {
   trusts.value = await allPages("/certificate-trust");
-  if (backend.user?.admin) {
-    backend.limits = await api("/settings");
-    limits.value = { ...backend.limits };
-  }
-}
-async function saveLimits() {
-  if (busy.value) return;
-  busy.value = true;
-  try {
-    backend.limits = await api("/settings", "PATCH", limits.value);
-    limits.value = { ...backend.limits };
-    toast("运行设置已保存", { tone: "success" });
-    await refreshWorkspace();
-  } catch (e) {
-    toast((e as Error).message, { tone: "danger" });
-  } finally {
-    busy.value = false;
-  }
 }
 function manage(id: string) {
   selected.value = rawConnection(id);
@@ -189,12 +168,9 @@ onMounted(() => {
           </el-form>
         </template>
         <template v-else-if="activeTab === 'remote'">
-          <RemoteLoginSettings v-if="backend.user?.admin" />
-          <form v-else-if="backend.user?.remote" method="post" action="/app/remote-desktop/remote-login/logout">
-            <p class="mb-3 text-sm">当前登录账号　{{ backend.user.name }}</p>
-            <el-button native-type="submit">退出远程登录</el-button>
-          </form>
-          <p v-else class="text-sm text-muted">请从飞牛管理员账号配置远程登录。</p>
+          <p v-if="backend.user?.remote" class="text-sm text-muted">仅可通过飞牛网关修改远程登录账号和密码，请以管理员身份打开应用。</p>
+          <RemoteLoginSettings v-else-if="backend.user?.admin" />
+          <p v-else class="text-sm text-muted">请使用飞牛管理员账号配置远程登录。</p>
         </template>
         <template v-else-if="activeTab === 'appearance'">
           <div class="mb-4 flex flex-wrap items-center gap-x-9 gap-y-3 border-b border-line pb-4">
@@ -481,65 +457,7 @@ onMounted(() => {
             >
           </div>
         </template>
-        <template v-else-if="activeTab === 'diagnostics'">
-          <h2 class="mb-3 text-sm font-bold">
-            运行状态 · {{ backend.capabilities.version }}
-          </h2>
-          <p class="mb-5 text-xs text-muted">
-            桌面引擎：{{
-              backend.capabilities.engineReachable ? "端口可达" : "不可达"
-            }}。端口可达不代表远端桌面已验证。
-          </p>
-          <el-form
-            v-if="backend.user?.admin && limits"
-            label-position="left"
-            label-width="160px"
-          >
-            <el-form-item label="每用户会话数"
-              ><el-input-number
-                v-model="limits.perUserLimit"
-                :min="1"
-                :max="8"
-                aria-label="每用户会话数"
-            /></el-form-item>
-            <el-form-item label="全局会话数"
-              ><el-input-number
-                v-model="limits.totalLimit"
-                :min="limits.perUserLimit"
-                :max="16"
-                aria-label="全局会话数"
-            /></el-form-item>
-            <el-form-item label="空闲超时（分钟）"
-              ><el-input-number
-                v-model="limits.idleTimeoutMinutes"
-                :min="1"
-                :max="120"
-                aria-label="空闲超时"
-            /></el-form-item>
-            <el-form-item label="最长时长（小时）"
-              ><el-input-number
-                v-model="limits.maxDurationHours"
-                :min="1"
-                :max="24"
-                aria-label="最长会话时长"
-            /></el-form-item>
-            <el-button type="primary" :loading="busy" @click="saveLimits"
-              >保存运行设置</el-button
-            >
-          </el-form>
-          <p v-else class="text-xs text-faint">
-            仅 NAS 管理员可调整会话配额与超时。
-          </p>
-          <h2 class="mb-2 mt-6 text-sm font-bold">最近操作</h2>
-          <div
-            v-for="e in backend.audit"
-            :key="e.id"
-            class="flex justify-between gap-3 border-b border-line py-2 text-xs text-muted"
-          >
-            <span>{{ e.action }}</span
-            ><time>{{ new Date(e.createdAt).toLocaleString() }}</time>
-          </div>
-        </template>
+        <DiagnosticsSettings v-else-if="activeTab === 'diagnostics'" />
         <div v-else-if="activeTab === 'about'" class="flex flex-wrap items-center gap-3">
           <img :src="appIcon" alt="" width="48" height="48" class="h-12 w-12 rounded-xl" />
           <div class="min-w-0 flex-1 basis-[7em]">

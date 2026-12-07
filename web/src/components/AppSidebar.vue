@@ -4,6 +4,7 @@ import { RouterLink, useRoute } from 'vue-router'
 import {
   History,
   KeyRound,
+  LogOut,
   Monitor,
   Search,
   Settings2,
@@ -103,15 +104,22 @@ function openSearch() {
       </RouterLink>
     </nav>
 
-    <div class="flex-none border-t border-sidebar-line px-2.5 py-2" aria-label="应用版本">
+    <div class="flex-none border-t border-sidebar-line px-2.5 py-2">
       <div class="flex items-center gap-2 px-1.5">
         <span class="grid h-7 w-7 flex-none place-items-center text-sidebar-muted">
           <Monitor :size="18" :stroke-width="1.8" aria-hidden="true" />
         </span>
-        <div class="flex min-w-0 flex-1 flex-col gap-px">
+        <div class="flex shrink-0 flex-col gap-px" aria-label="应用版本">
           <span class="text-ui-12 font-semibold leading-tight text-sidebar-text">远程桌面</span>
           <span class="text-ui-10 leading-tight tabular-nums text-sidebar-faint">版本 {{ backend.capabilities.version || '—' }}</span>
         </div>
+        <form v-if="backend.user?.remote" method="post" action="/app/remote-desktop/remote-login/logout"
+          class="ml-auto flex min-w-0 flex-col items-end">
+          <span class="max-w-full truncate text-ui-12 font-semibold text-sidebar-text" :title="backend.user.name">{{ backend.user.name }}</span>
+          <button type="submit" class="flex items-center gap-1 rounded px-1 py-0.5 text-ui-12 text-sidebar-muted hover:bg-sidebar-hover hover:text-sidebar-text">
+            <LogOut :size="13" aria-hidden="true" />退出登录
+          </button>
+        </form>
       </div>
     </div>
   </aside>
