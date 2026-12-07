@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from "vue";
+import { Eye, EyeOff } from "lucide-vue-next";
 import { api } from "../api";
 import { toast } from "../stores/ui";
 
@@ -18,6 +19,8 @@ const port = ref<number>();
 const username = ref("");
 const password = ref("");
 const editingPassword = ref(false);
+const showPassword = ref(false);
+const passwordReady = ref(false);
 const passwordInput = ref<HTMLInputElement>();
 const editButton = ref<HTMLButtonElement>();
 const passwordVisible = computed(() => enabled.value && (!saved.value?.hasPassword || editingPassword.value));
@@ -30,6 +33,8 @@ const passwordIssue = computed(() => {
 async function editPassword(edit: boolean) {
   editingPassword.value = edit;
   password.value = "";
+  showPassword.value = false;
+  passwordReady.value = false;
   error.value = "";
   await nextTick();
   (edit ? passwordInput.value : editButton.value)?.focus();
@@ -38,11 +43,12 @@ function toggleEnabled() {
   enabled.value = !enabled.value;
   editingPassword.value = false;
   password.value = "";
+  showPassword.value = false;
+  passwordReady.value = false;
   error.value = "";
 }
 const busy = ref(false);
 const error = ref("");
-const address = computed(() => `https://${window.location.hostname}:${saved.value?.port}/`);
 const changed = computed(() => saved.value && (
   enabled.value !== saved.value.enabled || port.value !== saved.value.port ||
   username.value.trim() !== saved.value.username || password.value !== "" ||
@@ -51,6 +57,8 @@ const changed = computed(() => saved.value && (
 
 function populate(data: RemoteSettings) {
   editingPassword.value = false;
+  showPassword.value = false;
+  passwordReady.value = false;
   saved.value = data;
   enabled.value = data.enabled;
   port.value = data.port;
@@ -101,9 +109,9 @@ onMounted(load);
         class="remote-switch justify-self-start" @click="toggleEnabled"><span aria-hidden="true"></span></button>
       <template v-if="enabled">
         <label for="remote-port">监听端口</label>
-        <input id="remote-port" v-model.number="port" type="number" min="1" max="65535" required />
+        <input id="remote-port" v-model.number="port" type="number" min="1" max="65535" autocomplete="off" required />
         <label for="remote-username">登录账号</label>
-        <input id="remote-username" v-model="username" maxlength="128" autocomplete="off" required />
+        <input id="remote-username" v-model="username" name="remote-login-account" maxlength="128" autocomplete="off" required />
         <label v-if="passwordVisible" for="remote-password">登录密码</label>
         <span v-else class="password-label">登录密码</span>
         <div v-if="!passwordVisible" class="flex min-h-9 items-center gap-3">
@@ -111,28 +119,48 @@ onMounted(load);
           <button id="edit-remote-password" ref="editButton" type="button" class="password-action" @click="editPassword(true)">修改密码</button>
         </div>
         <template v-else>
-          <input id="remote-password" ref="passwordInput" v-model="password" type="password"
-            autocomplete="off" aria-describedby="password-hint" :aria-invalid="!!password && !!passwordIssue" />
+          <div class="password-field">
+            <input
+              id="remote-password"
+              ref="passwordInput"
+              v-model="password"
+              name="remote-login-secret"
+              :type="showPassword ? 'text' : 'password'"
+              :readonly="!passwordReady"
+              autocomplete="new-password"
+              autocapitalize="off"
+              autocorrect="off"
+              spellcheck="false"
+              aria-describedby="password-hint"
+              :aria-invalid="!!password && !!passwordIssue"
+              @focus="passwordReady = true"
+            />
+            <button
+              type="button"
+              class="password-toggle"
+              :aria-label="showPassword ? '隐藏密码' : '显示密码'"
+              :aria-pressed="showPassword"
+              @click="showPassword = !showPassword"
+            >
+              <EyeOff v-if="showPassword" :size="16" />
+              <Eye v-else :size="16" />
+            </button>
+          </div>
           <div class="password-tools">
             <span id="password-hint" :class="password && passwordIssue ? 'text-danger' : 'text-muted'" aria-live="polite">{{ passwordIssue || '至少 8 个字符' }}</span>
             <button v-if="saved.hasPassword" type="button" class="password-action" @click="editPassword(false)">取消修改</button>
           </div>
         </template>
       </template>
-      <p v-if="saved.enabled && !saved.listening" role="alert" class="col-span-full text-danger">监听端口未启动。请检查端口后重新保存。</p>
-      <p v-if="saved.listening" :class="{ invisible: !changed }" class="col-span-full text-ui-13 text-muted">保存后，已登录的远程设备将断开。</p>
-      <p v-if="error" role="alert" class="col-span-full text-danger">{{ error }}</p>
-      <el-button class="col-start-2 justify-self-end" type="primary" native-type="submit" :loading="busy" :disabled="!changed || !!passwordIssue">保存设置</el-button>
+      <p v-if="saved.enabled && !saved.listening" role="alert" class="form-note text-danger">监听端口未启动。请检查端口后重新保存。</p>
+      <p v-if="saved.listening && changed" class="form-note text-ui-13 text-muted">保存后，已登录的远程设备将断开。</p>
+      <p v-if="error" role="alert" class="form-note text-danger">{{ error }}</p>
+      <div class="form-actions">
+        <el-button type="primary" native-type="submit" :loading="busy" :disabled="!changed || !!passwordIssue">保存设置</el-button>
+      </div>
     </form>
     <div v-else-if="error" role="alert">{{ error }} <el-button @click="load">重试</el-button></div>
     <p v-else role="status">正在读取设置…</p>
-    <div v-if="saved?.listening" class="mt-5 space-y-2 border-t border-line pt-4 text-ui-13">
-      <p><span class="mr-2 font-semibold">访问地址</span><a class="break-all underline" :href="address" target="_blank" rel="noopener noreferrer">{{ address }}</a></p>
-      <details class="text-muted"><summary class="cursor-pointer">核对 HTTPS 证书</summary>
-        <p class="mt-2">首次访问使用自签名证书，请与浏览器显示的 SHA-256 指纹核对。</p>
-        <code class="break-all">{{ saved.fingerprint }}</code>
-      </details>
-    </div>
   </div>
 </template>
 
@@ -142,7 +170,35 @@ onMounted(load);
   max-width: 26rem;
   grid-template-columns: 6em minmax(0, 1fr);
   align-items: center;
-  gap: 14px 8px;
+  gap: 14px 12px;
+}
+.password-field {
+  position: relative;
+  min-width: 0;
+}
+.password-field input {
+  padding-right: 36px;
+}
+.password-toggle {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+  transition: color 0.16s ease, background-color 0.16s ease;
+}
+.password-toggle:hover {
+  color: var(--text);
+  background: var(--surface-2);
 }
 .password-tools {
   grid-column: 2; margin-top: -8px; display: flex; align-items: baseline; flex-wrap: wrap;
@@ -164,5 +220,17 @@ onMounted(load);
 }
 .remote-login-form input:focus {
   outline: none; border-color: var(--focus-ring); box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-ring) 22%, transparent);
+}
+.form-note {
+  grid-column: 2;
+  margin: 0;
+  line-height: 1.5;
+}
+.form-actions {
+  grid-column: 2;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding-top: 4px;
 }
 </style>
