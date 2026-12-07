@@ -104,22 +104,37 @@ function openSearch() {
       </RouterLink>
     </nav>
 
-    <div class="flex-none border-t border-sidebar-line px-2.5 py-2">
-      <div class="flex items-center gap-2 px-1.5">
-        <span class="grid h-7 w-7 flex-none place-items-center text-sidebar-muted">
-          <Monitor :size="18" :stroke-width="1.8" aria-hidden="true" />
-        </span>
-        <div class="flex shrink-0 flex-col gap-px" aria-label="应用版本">
-          <span class="text-ui-12 font-semibold leading-tight text-sidebar-text">远程桌面</span>
-          <span class="text-ui-10 leading-tight tabular-nums text-sidebar-faint">版本 {{ backend.capabilities.version || '—' }}</span>
+    <div class="flex-none border-t border-sidebar-line px-2.5 py-3">
+      <form
+        v-if="backend.user?.remote"
+        method="post"
+        action="/app/remote-desktop/remote-login/logout"
+        class="mb-2.5 flex items-center justify-between gap-2 rounded-[10px] border border-sidebar-line bg-sidebar-soft/70 px-2.5 py-2"
+      >
+        <div class="flex min-w-0 items-center gap-2">
+          <span
+            class="grid h-6 w-6 flex-none place-items-center rounded-full bg-accent/70 text-ui-11 font-semibold uppercase text-accent-ink"
+            aria-hidden="true"
+          >
+            {{ (backend.user.name || '?').slice(0, 1) }}
+          </span>
+          <span class="truncate text-ui-12 font-semibold text-sidebar-text" :title="backend.user.name">
+            {{ backend.user.name }}
+          </span>
         </div>
-        <form v-if="backend.user?.remote" method="post" action="/app/remote-desktop/remote-login/logout"
-          class="ml-auto flex min-w-0 flex-col items-center gap-px">
-          <span class="max-w-full truncate text-center text-ui-12 font-semibold leading-tight text-sidebar-text" :title="backend.user.name">{{ backend.user.name }}</span>
-          <button type="submit" class="-my-0.5 inline-flex items-center justify-center gap-1 rounded px-1.5 py-0.5 text-ui-10 font-medium leading-tight text-danger transition-colors hover:bg-danger-soft">
-            <LogOut :size="11" aria-hidden="true" />退出登录
-          </button>
-        </form>
+        <button
+          type="submit"
+          class="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-ui-11 font-medium text-danger transition-colors hover:bg-danger-soft"
+        >
+          <LogOut :size="12" aria-hidden="true" />退出登录
+        </button>
+      </form>
+      <div class="flex items-center justify-between gap-2 px-1.5 py-0.5" aria-label="应用版本">
+        <div class="flex items-center gap-2">
+          <Monitor :size="16" :stroke-width="1.8" class="flex-none text-sidebar-muted" aria-hidden="true" />
+          <span class="text-ui-12 font-semibold text-sidebar-text">远程桌面</span>
+        </div>
+        <span class="text-ui-10 tabular-nums text-sidebar-faint">版本 {{ backend.capabilities.version || '—' }}</span>
       </div>
     </div>
   </aside>
