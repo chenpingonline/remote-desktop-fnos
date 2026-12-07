@@ -114,10 +114,10 @@ function openSearch() {
           <span class="text-ui-10 leading-tight tabular-nums text-sidebar-faint">版本 {{ backend.capabilities.version || '—' }}</span>
         </div>
         <form v-if="backend.user?.remote" method="post" action="/app/remote-desktop/remote-login/logout"
-          class="ml-auto flex min-w-0 flex-col items-end">
-          <span class="max-w-full truncate text-ui-12 font-semibold text-sidebar-text" :title="backend.user.name">{{ backend.user.name }}</span>
-          <button type="submit" class="flex items-center gap-1 rounded px-1 py-0.5 text-ui-12 text-sidebar-muted hover:bg-sidebar-hover hover:text-sidebar-text">
-            <LogOut :size="13" aria-hidden="true" />退出登录
+          class="ml-auto flex min-w-0 flex-col items-center gap-px">
+          <span class="max-w-full truncate text-center text-ui-12 font-semibold leading-tight text-sidebar-text" :title="backend.user.name">{{ backend.user.name }}</span>
+          <button type="submit" class="-my-0.5 inline-flex items-center justify-center gap-1 rounded px-1.5 py-0.5 text-ui-10 leading-tight text-sidebar-muted transition-colors hover:bg-sidebar-hover hover:text-sidebar-text">
+            <LogOut :size="11" aria-hidden="true" />退出登录
           </button>
         </form>
       </div>
