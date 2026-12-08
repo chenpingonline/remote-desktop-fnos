@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"remote-desktop/internal/guac"
+	"remote-desktop/internal/rdpcert"
 	"strconv"
 	"strings"
 	"time"
@@ -21,13 +22,7 @@ import (
 func (a *App) sessionAPI(w http.ResponseWriter, r *http.Request, u User, id string, seg []string) {
 	if r.Method == "GET" {
 		if id == "" {
-			l, o := page(r)
-			items, e := a.list("sessions", u.UID, l, o)
-			if e != nil {
-				fail(w, 500, "STORE_ERROR", "读取失败")
-				return
-			}
-			respond(w, 200, map[string]any{"items": items})
+			a.sessionPage(w, r, u)
 			return
 		}
 		var s Session
@@ -129,10 +124,10 @@ func (a *App) sessionAPI(w http.ResponseWriter, r *http.Request, u User, id stri
 		fail(w, 429, "SESSION_LIMIT", "已达到会话上限，请先断开其他会话")
 		return
 	}
-	fingerprint := ""
+	var certificate rdpcert.Info
 	if c.Protocol == "rdp" {
 		var err error
-		fingerprint, err = a.consumeCertificateCheck(in.CertificateCheck, c, u, r)
+		certificate, err = a.consumeCertificateCheck(in.CertificateCheck, c, u, r)
 		if err != nil {
 			fail(w, 409, "CERTIFICATE_CONFIRMATION_REQUIRED", err.Error())
 			return
@@ -142,7 +137,7 @@ func (a *App) sessionAPI(w http.ResponseWriter, r *http.Request, u User, id stri
 	if in.Wallpaper == nil {
 		in.Wallpaper = c.Settings.Wallpaper
 	}
-	s := &Session{remoteLogin: currentRemoteLogin(r), CertificateFingerprint: fingerprint, Origin: origin, ID: randomID(), Owner: u.UID, ConnectionID: c.ID, Config: c, Wallpaper: in.Wallpaper, RenderMode: in.RenderMode, Display: in.Display, Timezone: in.Timezone, State: "CREATED", CreatedAt: time.Now().UTC()}
+	s := &Session{remoteLogin: currentRemoteLogin(r), CertificateFingerprint: certificate.Fingerprint, LegacyRDPConfirmed: certificate.Verification == rdpcert.LegacyRDP, Origin: origin, ID: randomID(), Owner: u.UID, ConnectionID: c.ID, Config: c, Wallpaper: in.Wallpaper, RenderMode: in.RenderMode, Display: in.Display, Timezone: in.Timezone, State: "CREATED", CreatedAt: time.Now().UTC()}
 	s.ExpiresAt = s.CreatedAt.Add(90 * time.Second)
 	if in.Ref != "" {
 		if c.passwordlessVNC() {
@@ -215,7 +210,7 @@ func validRenderMode(mode string) bool {
 }
 
 func params(s *Session) map[string]string {
-	p := map[string]string{"hostname": s.Config.Host, "port": strconv.Itoa(s.Config.Port), "username": s.Login.Username, "password": s.Login.Password, "domain": s.Login.Domain, "security": "nla", "ignore-cert": "false", "disable-audio": "true", "enable-drive": "false", "enable-printing": "false", "enable-sftp": "false", "read-only": "false", "resize-method": "none", "disable-copy": "true", "disable-paste": "true"}
+	p := map[string]string{"hostname": s.Config.Host, "port": strconv.Itoa(s.Config.Port), "username": s.Login.Username, "password": s.Login.Password, "domain": s.Login.Domain, "ignore-cert": "false", "disable-audio": "true", "enable-drive": "false", "enable-printing": "false", "enable-sftp": "false", "read-only": "false", "resize-method": "none", "disable-copy": "true", "disable-paste": "true"}
 	if s.Config.Protocol == "rdp" {
 		p["resize-method"] = "display-update"
 		p["enable-wallpaper"] = strconv.FormatBool(s.Wallpaper == nil || *s.Wallpaper)
@@ -231,7 +226,12 @@ func params(s *Session) map[string]string {
 		p["width"] = strconv.Itoa(s.Display.Width)
 		p["height"] = strconv.Itoa(s.Display.Height)
 		p["dpi"] = strconv.Itoa(s.Display.DPI)
-		p["cert-fingerprints"] = "sha256:" + s.CertificateFingerprint
+		p["security"] = "any"
+		if s.LegacyRDPConfirmed {
+			p["cert-fingerprints"] = "allow-legacy-once"
+		} else {
+			p["cert-fingerprints"] = "sha256:" + s.CertificateFingerprint
+		}
 	}
 	if s.Config.Protocol == "vnc" {
 		p["clipboard-encoding"] = "UTF-8"
@@ -308,6 +308,9 @@ func (a *App) tunnel(w http.ResponseWriter, r *http.Request, u User) {
 	})
 	a.persist(s)
 	p := params(s)
+	if s.Config.Protocol == "rdp" && r.URL.Query().Get("audio") == "pcm" {
+		p["disable-audio"] = "false"
+	}
 	s.Login = Credential{}
 	a.mu.Unlock()
 	defer cancel()

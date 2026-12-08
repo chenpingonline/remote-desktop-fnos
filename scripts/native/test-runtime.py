@@ -19,7 +19,14 @@ entry.restype = ctypes.c_void_p
 for channel, flags in ((b'cliprdr', 0x1000 | 0x8000), (b'drdynvc', 0x1000 | 0x8000),
                        (b'disp', 0x2000), (b'rdpgfx', 0x2000)):
     assert entry(channel, None, None, flags), f'Missing built-in channel: {channel!r}'
-for path in sorted(Path('/out/lib').glob('*.so*')):
+# RDPSND and RDPDR use Guacamole's loadable common SVC, outside FreeRDP's
+# built-in channel table. Check the exported copy instead of the build prefix.
+dynamic_entry = library.freerdp_load_dynamic_channel_addin_entry
+dynamic_entry.argtypes = entry.argtypes
+dynamic_entry.restype = ctypes.c_void_p
+assert dynamic_entry(b'guac-common-svc', None, None, 0x1000 | 0x8000)
+assert '/out/lib/freerdp3/libguac-common-svc-client.so' in Path('/proc/self/maps').read_text()
+for path in sorted(Path('/out/lib').rglob('*.so*')):
     assert 'freerdp2' not in path.name and 'winpr2' not in path.name, path
     result = subprocess.run(['ldd', str(path)], check=True, capture_output=True, text=True)
     assert 'not found' not in result.stdout, result.stdout

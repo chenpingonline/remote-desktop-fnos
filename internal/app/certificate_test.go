@@ -176,3 +176,58 @@ func TestCertificateTrustPersistsAcrossRestart(t *testing.T) {
 		t.Fatal("revoked trust reused")
 	}
 }
+
+func TestLegacyRDPRequiresSingleUseConfirmationAndPreservesTrust(t *testing.T) {
+	a := testApp(t)
+	id := fixture(t, a)
+	setCertificate(a, false, "a")
+	prior := inspectFor(t, a, id, "alice")["check"].(string)
+	confirmFor(t, a, id, "alice", prior)
+	a.cfg.CertificateProbe = func(context.Context, Connection) (rdpcert.Info, error) {
+		return rdpcert.Info{Verification: rdpcert.LegacyRDP}, nil
+	}
+	result := inspectFor(t, a, id, "alice")
+	token := result["check"].(string)
+	if result["status"] != "legacy" || result["previous"] == nil || sessionWithCertificate(a, id, token).Code != 409 {
+		t.Fatal("legacy bypassed consent", result)
+	}
+	body := map[string]string{"check": token}
+	if call(a, "alice", "POST", "/connections/"+id+"/trust", body).Code != 409 {
+		t.Fatal("legacy consent saved as certificate trust")
+	}
+	object(t, call(a, "alice", "POST", "/connections/"+id+"/confirm-legacy", body))
+	session := object(t, sessionWithCertificate(a, id, token))
+	p := params(a.sessions[session["id"].(string)])
+	if p["cert-fingerprints"] != "allow-legacy-once" || p["security"] != "any" || p["ignore-cert"] != "false" {
+		t.Fatal("wrong legacy parameters")
+	}
+	if sessionWithCertificate(a, id, token).Code != 409 {
+		t.Fatal("legacy consent replay")
+	}
+	again := inspectFor(t, a, id, "alice")
+	if sessionWithCertificate(a, id, again["check"].(string)).Code != 409 {
+		t.Fatal("legacy consent persisted")
+	}
+	setCertificate(a, false, "a")
+	if inspectFor(t, a, id, "alice")["status"] != "trusted" {
+		t.Fatal("legacy replaced saved pin")
+	}
+}
+
+func TestSavedNLAConnectionUsesAutomaticSecurity(t *testing.T) {
+	a := testApp(t)
+	id := fixture(t, a)
+	// Older releases stored "nla" for every RDP connection.
+	if _, err := a.db.Exec("UPDATE objects SET data=json_set(CAST(data AS TEXT),'$.settings.security','nla') WHERE kind='connections' AND id=?", id); err != nil {
+		t.Fatal(err)
+	}
+	session := a.sessions[createSession(t, a, id)]
+	if params(session)["security"] != "any" {
+		t.Fatal("stored connection still forces NLA")
+	}
+	old := object(t, call(a, "alice", "GET", "/connections/"+id, nil))
+	saved := object(t, call(a, "alice", "PATCH", "/connections/"+id, old))
+	if saved["settings"].(map[string]any)["security"] != "any" {
+		t.Fatal("old configuration was not normalized on edit")
+	}
+}

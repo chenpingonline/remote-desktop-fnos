@@ -1,14 +1,8 @@
 appname=remote-desktop
-version=0.4.5
+version=0.5.6
 display_name=远程桌面
-desc=通过浏览器连接 Windows 远程桌面（RDP）和 VNC 桌面，VNC 支持密码和无密码连接。<br>• <strong>多桌面切换</strong>　在不同标签页中操作多台电脑，支持缩放和全屏。<br>• <strong>连接与凭据管理</strong>　分组、收藏和搜索常用连接，加密保存登录凭据。<br>• <strong>剪贴板共享</strong>　在本机与远程桌面之间复制粘贴文本。两个 Windows RDP 会话都启用文件剪贴板后，可在会话间复制文件。<br>• <strong>局域网唤醒</strong>　向支持网络唤醒的电脑发送唤醒指令，开机后即可连接。
-changelog="""独立端口登录后，左侧栏底部显示用户名和「退出登录」。远程登录设置页提示通过飞牛网关修改账号和密码。
-远程登录设置默认收起已保存的密码，修改时在输入框下方提示密码长度。
-「运行与诊断」新增引擎重新检测、最近异常与排查提示，操作记录和会话限制可按需展开。
-精简远程登录设置，保存按钮移至密码框下方并靠右对齐。
-新增「设置 → 远程登录」。管理员可自定义 HTTPS 监听端口、登录账号和密码。
-远程入口默认关闭，设置密码并启用后才开始监听。登录成功后可使用配置者工作区的连接和凭据。
-修改远程登录设置或关闭入口会断开现有远程会话。"""
+desc=通过浏览器连接 Windows 远程桌面（RDP）和 VNC 桌面，VNC 支持密码和无密码连接。<br>• <strong>多桌面切换</strong>　在不同标签页中操作多台电脑，支持缩放和全屏。<br>• <strong>连接与凭据管理</strong>　分组、收藏和搜索常用连接，加密保存登录凭据。<br>• <strong>剪贴板共享</strong>　在本机与远程桌面之间复制粘贴文本。两个 Windows RDP 会话都启用文件剪贴板后，可在会话间复制文件。<br>• <strong>局域网唤醒</strong>　向支持网络唤醒的电脑发送唤醒指令，开机后即可连接。<br><a href="https://club.fnnas.com/forum.php?mod=viewthread&tid=78336" target="_blank" rel="noopener noreferrer">问题反馈</a>
+changelog="""会话记录：支持分页查看。"""
 platform=x86
 source=thirdparty
 maintainer=chenping

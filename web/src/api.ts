@@ -123,7 +123,7 @@ export const reasons: Record<string, string> = {
     "Windows 拒绝此账户远程登录，请检查远程桌面权限、账户锁定及登录策略",
   REMOTE_CREDENTIAL_EXPIRED:
     "Windows 账户或密码已过期，需要在 Windows 中处理后再连接",
-  REMOTE_SECURITY_FAILED: "RDP 安全协商失败，请检查目标的 NLA 和安全策略",
+  REMOTE_SECURITY_FAILED: "RDP 安全协商失败，请检查目标电脑的远程桌面安全设置",
   REMOTE_AUTH_OR_SECURITY_FAILED:
     "远端认证或安全协商失败，尚不能确定是密码问题",
   REMOTE_TLS_FAILED: "RDP TLS 建连失败，可能是证书不受信任或 TLS 不兼容",

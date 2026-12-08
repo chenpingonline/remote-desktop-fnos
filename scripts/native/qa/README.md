@@ -1,6 +1,6 @@
 # 完整 RDP 回归（仅本地隔离环境）
 
-`test-full-rdp.py` 使用真实 guacd/FreeRDP，对本地 XRDP 执行 TLS 登录和图像接收；Shadow 场景额外覆盖完整 NLA 与 GFX 持续绘制。所有用户、口令、证书和屏幕内容均为公开的合成测试数据。Docker 运行时禁用网络，不发布任何宿主端口，不访问 NAS 或用户 Windows。
+`test-full-rdp.py` 使用真实 guacd/FreeRDP，对本地 XRDP 执行 TLS 登录、图像接收和声音回传，并比对测试音的 PCM 样本；Shadow 场景额外覆盖完整 NLA 与 GFX 持续绘制。所有用户、口令、证书和屏幕内容均为公开的合成测试数据。Docker 运行时禁用网络，不发布任何宿主端口，不访问 NAS 或用户 Windows。
 
 先完成原生引擎构建，再执行：
 

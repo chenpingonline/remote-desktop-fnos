@@ -1,0 +1,95 @@
+--- a/libfreerdp/crypto/certificate.h
++++ b/libfreerdp/crypto/certificate.h
+@@ -40,6 +40,9 @@
+ #define BB_RSA_KEY_BLOB 6
+ #define BB_RSA_SIGNATURE_BLOB 8
+ 
++/* Pass the original classic RDP identity to the external verifier before login. */
++FREERDP_LOCAL BOOL freerdp_verify_classic_peer(rdpContext* context);
++
+ WINPR_ATTR_MALLOC(freerdp_certificate_free, 1)
+ WINPR_ATTR_NODISCARD
+ FREERDP_LOCAL rdpCertificate* freerdp_certificate_new_from_x509(const X509* xcert,
+--- a/libfreerdp/crypto/certificate.c
++++ b/libfreerdp/crypto/certificate.c
+@@ -52,6 +52,8 @@
+ #include "certificate.h"
+ #include "cert_common.h"
+ #include "crypto.h"
++#include "../core/settings.h"
++#include "../core/nego.h"
+ #include "../core/utils.h"
+ 
+ #include "x509_utils.h"
+@@ -1534,6 +1536,51 @@
+ 	return nullptr;
+ }
+ 
++BOOL freerdp_verify_classic_peer(rdpContext* context)
++{
++    const rdpSettings* settings = context->settings;
++    freerdp* instance = context->instance;
++    if (!settings->ExternalCertificateManagement || settings->SelectedProtocol != PROTOCOL_RDP)
++        return TRUE;
++    if (!instance->VerifyX509Certificate)
++        return FALSE;
++
++    const UINT32 length = settings->ServerCertificateLength;
++    const BYTE* wire = settings->ServerCertificate;
++    const UINT32 version = (wire && length >= 4) ? (winpr_Data_Get_UINT32(wire) & CERT_CHAIN_VERSION_MASK) : 0;
++    if (length == 0 || version == CERT_CHAIN_VERSION_1)
++        return instance->VerifyX509Certificate(instance, NULL, 0, settings->ServerHostname,
++                   (UINT16)settings->ServerPort, VERIFY_CERT_FLAG_LEGACY) > 0;
++
++    /* Version 2 contains the original DER chain, root first and leaf last.
++     * The synthetic X509 built by FreeRDP from the RSA key has no issuer. */
++    const rdpCertificate* cert = settings->RdpServerCertificate;
++    if (version != CERT_CHAIN_VERSION_2 || !cert || !cert->x509_cert_chain.count || length > 262144)
++        return FALSE;
++    BIO* pem = BIO_new(BIO_s_mem());
++    if (!pem)
++        return FALSE;
++    BOOL accepted = FALSE;
++    for (UINT32 n = cert->x509_cert_chain.count; n > 0; n--)
++    {
++        const rdpCertBlob* blob = &cert->x509_cert_chain.array[n - 1];
++        const unsigned char* p = blob->data;
++        X509* part = d2i_X509(NULL, &p, blob->length);
++        const BOOL written = part && (p == blob->data + blob->length) && PEM_write_bio_X509(pem, part) == 1;
++        X509_free(part);
++        if (!written)
++            goto done;
++    }
++    char* data = NULL;
++    const long size = BIO_get_mem_data(pem, &data);
++    if (size > 0 && size <= 262144)
++        accepted = instance->VerifyX509Certificate(instance, (const BYTE*)data, (size_t)size,
++                       settings->ServerHostname, (UINT16)settings->ServerPort, VERIFY_CERT_FLAG_LEGACY) > 0;
++done:
++    BIO_free(pem);
++    return accepted;
++}
++
+ char* freerdp_certificate_get_pem(const rdpCertificate* cert, size_t* pLength)
+ {
+ 	return freerdp_certificate_get_pem_ex(cert, pLength, TRUE);
+--- a/libfreerdp/core/rdp.c
++++ b/libfreerdp/core/rdp.c
+@@ -32,6 +32,7 @@
+ 
+ #include "rdp.h"
+ 
++#include "../crypto/certificate.h"
+ #include "state.h"
+ #include "info.h"
+ #include "utils.h"
+@@ -2113,7 +2114,8 @@
+ 			break;
+ 
+ 		case CONNECTION_STATE_MCS_CREATE_RESPONSE:
+-			if (!mcs_recv_connect_response(rdp->mcs, s))
++			if (!mcs_recv_connect_response(rdp->mcs, s) ||
++                !freerdp_verify_classic_peer(rdp->context))
+ 			{
+ 				WLog_Print(rdp->log, WLOG_ERROR, "mcs_recv_connect_response failure");
+ 				status = STATE_RUN_FAILED;

@@ -13,7 +13,6 @@ import type {
   GroupInput,
   Settings,
   Session,
-  SessionStats,
   WolEntry,
   WolInput,
   WorkspaceState,
@@ -42,6 +41,16 @@ export const state = reactive<WorkspaceState>({
     notifications: { ...defaultSettings.notifications },
   },
 });
+interface ConnectionSessionSummary {
+  connectionId: string; last: string; total: number; active: number; completed: number;
+  seconds: number; endedSeconds: number; week: number;
+}
+export const sessionSummaries = ref<ConnectionSessionSummary[]>([]);
+export const historyTotals = computed(() => sessionSummaries.value.reduce((sum, item) => ({
+  total: sum.total + item.total, active: sum.active + item.active, completed: sum.completed + item.completed,
+  seconds: sum.seconds + item.seconds, endedSeconds: sum.endedSeconds + item.endedSeconds, week: sum.week + item.week,
+}), {total: 0, active: 0, completed: 0, seconds: 0, endedSeconds: 0, week: 0}));
+
 const rawConnections = new Map<string, any>();
 const nextLogins = new Map<string, { version: number; login: ConnectionLogin }>();
 export function pendingLogin(id: string, version: number | undefined) {
@@ -219,8 +228,8 @@ export async function probeConnection(
       card.probe = result;
       card.latency = result.latencyMs;
       if (
-        !state.sessions.some(
-          (s) => s.connectionId === id && s.status === "active",
+        !sessionSummaries.value.some(
+          (s) => s.connectionId === id && s.active > 0,
         )
       )
         card.status = result.reachable ? "online" : "offline";
@@ -257,7 +266,7 @@ function mapConnection(c: any): Connection {
     wol: c.wol,
   };
 }
-function mapSession(s: any): Session {
+export function mapSession(s: any): Session {
   const c = state.connections.find((c) => c.id === s.connectionId);
   const active = ["CREATED", "CONNECTING", "ACTIVE", "CLOSING"].includes(
     s.state,
@@ -298,7 +307,7 @@ export function invalidateIdentity() {
   state.connections = [];
   state.groups = [];
   state.credentials = [];
-  state.sessions = [];
+  sessionSummaries.value = [];
   state.wol = [];
   state.activity = Array(7).fill(0);
   rawConnections.clear();
@@ -327,7 +336,7 @@ async function loadWorkspace() {
       allPages("/connections"),
       allPages("/groups"),
       allPages("/credentials"),
-      allPages("/sessions"),
+      api<{items: ConnectionSessionSummary[]}>("/session-summary"),
       api("/capabilities"),
       api("/audit-events?limit=50"),
       api<{ items: Record<string, string> }>("/wake-history"),
@@ -359,14 +368,13 @@ async function loadWorkspace() {
     notes: "",
     createdAt: c.updatedAt,
   }));
-  state.sessions = sessions.map(mapSession);
-  state.connections.forEach((c) => {
-    const records = state.sessions
-      .filter((s) => s.connectionId === c.id)
-      .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
-    c.lastConnected = records[0]?.startedAt || null;
-    if (records.some((s) => s.status === "active")) c.status = "busy";
-  });
+  sessionSummaries.value = sessions.items;
+  const byConnection = new Map(sessions.items.map(item => [item.connectionId, item]));
+  for (const c of state.connections) {
+    const summary = byConnection.get(c.id);
+    c.lastConnected = summary?.last || null;
+    if (summary?.active) c.status = "busy";
+  }
   // Preserve a send completed while this refresh's history request was in flight.
   const lastWakeTimes = new Map(state.wol.map(entry => [entry.connectionId, entry.lastWokenAt]));
   for (const [id, sentAt] of Object.entries(wakeHistory.items)) {
@@ -386,13 +394,6 @@ async function loadWorkspace() {
       createdAt: "",
       lastWokenAt: lastWakeTimes.get(c.id) || null,
     }));
-  state.activity = Array.from({ length: 7 }, (_, i) => {
-    const day = new Date();
-    day.setDate(day.getDate() - 6 + i);
-    return state.sessions.filter(
-      (s) => new Date(s.startedAt).toDateString() === day.toDateString(),
-    ).length;
-  });
   backend.capabilities = capabilities;
   backend.audit = audit.items;
 }
@@ -439,28 +440,6 @@ export const wolById = (id?: string | null) =>
   state.wol.find((w) => w.id === id) || null;
 export const wolByConnection = (id?: string | null) =>
   state.wol.find((w) => w.connectionId === id) || null;
-export const stats = computed<SessionStats>(() => {
-  const active = state.connections.filter((c) => c.status === "busy").length;
-  const totalSeconds = state.sessions.reduce((n, s) => n + s.duration, 0);
-  return {
-    online: active,
-    busy: active,
-    offline: state.connections.length - active,
-    available: active,
-    total: state.connections.length,
-    totalSeconds,
-    successRate: state.sessions.length
-      ? Math.round(
-          (state.sessions.filter((s) => s.status === "completed").length /
-            state.sessions.length) *
-            100,
-        )
-      : 0,
-    avgSeconds: state.sessions.length
-      ? Math.round(totalSeconds / state.sessions.length)
-      : 0,
-  };
-});
 export async function saveConnection(p: ConnectionInput, auth?: { login: ConnectionLogin; remember: boolean }): Promise<Connection> {
   if (!["RDP", "VNC"].includes(p.protocol || "RDP"))
     throw new Error("后端仅支持 RDP 和 VNC");
@@ -477,7 +456,7 @@ export async function saveConnection(p: ConnectionInput, auth?: { login: Connect
     version: p.version ?? old?.version ?? 0,
     settings: {
       ...(old?.settings || {
-        security: "nla",
+        security: "any",
         certificatePolicy: "verify",
       }),
       authMode: p.authMode ?? old?.settings?.authMode ?? "password",
@@ -607,7 +586,7 @@ export async function removeWol(id: string) {
   await refreshWorkspace();
 }
 export async function removeSession(id: string) {
-  const s = state.sessions.find((s) => s.id === id);
+  const s = mapSession(await api("/sessions/" + id));
   if (s?.status !== "active")
     throw new Error("后端保留已结束的会话记录，暂不支持删除");
   await api("/sessions/" + id, "DELETE");
@@ -619,13 +598,19 @@ export function clearSessions() {
 export function updateSettings(p: Partial<Settings>) {
   Object.assign(state.settings, p);
 }
-export function exportSnapshot() {
+export async function exportSnapshot() {
+  const sessions = (await allPages("/sessions")).map(mapSession);
   return {
     app: "remote-desktop",
     version: 1,
     exportedAt: new Date().toISOString(),
     data: {
       ...state,
+      sessions,
+      activity: Array.from({length: 7}, (_, i) => {
+        const day = new Date(); day.setDate(day.getDate() - 6 + i);
+        return sessions.filter(s => new Date(s.startedAt).toDateString() === day.toDateString()).length;
+      }),
       credentials: state.credentials.map(({ secret, username, ...c }) => c),
     },
     note: "仅供查看的配置与记录，不包含凭据密文或主密钥，不能用于完整恢复",

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   Activity,
   ArrowUpRight,
@@ -13,9 +13,9 @@ import {
 import DeviceIcon from '../components/DeviceIcon.vue'
 import PageToolbar from '../components/PageToolbar.vue'
 import SessionDrawer from '../components/SessionDrawer.vue'
-import { clearSessions, connectionById, removeSession, state, stats } from '../stores/app'
-import { sessionQualityDetail, sessionQualityLabel } from '../api'
-import { launchRemote, requestConfirm, toast } from '../stores/ui'
+import { backend, connectionById, historyTotals, mapSession, sessionSummaries, state } from '../stores/app'
+import { api, sessionQualityDetail, sessionQualityLabel } from '../api'
+import { launchRemote, toast } from '../stores/ui'
 import { formatDateTime, formatDuration, timeAgo } from '../utils/format'
 import type { Session } from '../types'
 
@@ -70,31 +70,45 @@ const rangeOptions = [
   { value: '30', label: '近 30 天' },
 ]
 
-const filteredSessions = computed(() => {
-  const keyword = search.value.trim().toLowerCase()
-  const now = Date.now()
-  const days = rangeFilter.value === 'all' ? null : Number(rangeFilter.value)
-  return [...state.sessions]
-    .filter((session) => {
-      if (statusFilter.value !== 'all' && session.status !== statusFilter.value) return false
-      if (days && now - new Date(session.startedAt).getTime() > days * 24 * 60 * 60 * 1000) return false
-      if (!keyword) return true
-      return [session.connectionName, session.host, session.protocol, session.user, session.id].join(' ').toLowerCase().includes(keyword)
-    })
-    .sort((a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime())
-})
+const page = ref(1)
+const pageSize = 20
+const filteredSessions = ref<Session[]>([])
+const total = ref(0)
+const loading = ref(false)
+const error = ref('')
+const exporting = ref(false)
+const filters = computed(() => new URLSearchParams({
+  q: search.value.trim(), status: statusFilter.value, days: rangeFilter.value,
+}).toString())
+const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
+const selectedSession = computed(() => filteredSessions.value.find(session => session.id === selectedId.value) || null)
+const totals = historyTotals
+const averageMinutes = computed(() => Math.round(totals.value.endedSeconds / Math.max(1, totals.value.total - totals.value.active) / 60))
+const successRate = computed(() => Math.round(100 * totals.value.completed / Math.max(1, totals.value.total)))
 
-const selectedSession = computed(() => state.sessions.find((session) => session.id === selectedId.value) || null)
-const averageMinutes = computed(() => {
-  const completed = state.sessions.filter((session) => session.status !== 'active')
-  if (!completed.length) return 0
-  return Math.round(completed.reduce((sum, item) => sum + item.duration, 0) / completed.length / 60)
-})
-const thisWeek = computed(() => {
-  const since = Date.now() - 7 * 24 * 60 * 60 * 1000
-  return state.sessions.filter((session) => new Date(session.startedAt).getTime() >= since).length
-})
-const activeCount = computed(() => state.sessions.filter((session) => session.status === 'active').length)
+function queryPage(query: string, limit: number, offset: number, before = '') {
+  return api<{items: any[]; total: number; before: string}>(`/sessions?${query}&limit=${limit}&offset=${offset}&before=${before}`)
+}
+const retry = ref(0)
+watch(filters, () => { page.value = 1 })
+watch([page, filters, sessionSummaries, retry, () => backend.user?.uid], async (_, __, onCleanup) => {
+  let valid = true
+  onCleanup(() => { valid = false })
+  loading.value = true
+  error.value = ''
+  try {
+    if (!backend.user) { filteredSessions.value = []; total.value = 0; return }
+    const data = await queryPage(filters.value, pageSize, (page.value - 1) * pageSize)
+    if (!valid) return
+    total.value = data.total
+    if (page.value > pageCount.value) { page.value = pageCount.value; return }
+    filteredSessions.value = data.items.map(mapSession)
+  } catch (e) {
+    if (valid) { error.value = (e as Error).message; filteredSessions.value = []; total.value = 0 }
+  } finally {
+    if (valid) loading.value = false
+  }
+}, { immediate: true })
 
 function openDetail(session: Session) {
   selectedId.value = session.id
@@ -130,13 +144,33 @@ function reconnect(session: Session) {
 
 function remove(_: Session) { toast('后端保留会话记录 90 天，暂不支持手动删除', {tone:'info'}) }
 
-function exportCsv() {
-  if (!filteredSessions.value.length) {
+async function exportCsv() {
+  if (exporting.value) return
+  exporting.value = true
+  const query = filters.value
+  const owner = backend.user?.uid
+  try {
+    const records: Session[] = []
+    let before = ''
+    for (;;) {
+      const batch = await queryPage(query, 100, 0, before)
+      if (backend.user?.uid !== owner) return
+      records.push(...batch.items.map(mapSession))
+      if (batch.items.length < 100) break
+      before = batch.before
+    }
+    downloadCsv(records)
+  } catch (e) { toast((e as Error).message, { tone: 'danger' }) }
+  finally { exporting.value = false }
+}
+
+function downloadCsv(records: Session[]) {
+  if (!records.length) {
     toast('没有可导出的会话记录', { tone: 'danger' })
     return
   }
   const header = ['会话 ID', '设备', '主机地址', '协议', '开始时间', '时长（秒）', '状态', '会话状态']
-  const rows = filteredSessions.value.map((session) => [
+  const rows = records.map((session) => [
     session.id,
     session.connectionName,
     session.host,
@@ -155,7 +189,7 @@ function exportCsv() {
   link.download = `relay-sessions-${new Date().toISOString().slice(0, 10)}.csv`
   link.click()
   URL.revokeObjectURL(url)
-  toast('会话记录已导出', { description: `${filteredSessions.value.length} 条记录 · CSV`, tone: 'success' })
+  toast('会话记录已导出', { description: `${records.length} 条记录 · CSV`, tone: 'success' })
 }
 
 function resetFilters() {
@@ -174,23 +208,23 @@ function resetFilters() {
         <span class="grid h-[30px] w-[30px] flex-none place-items-center rounded-[8px] border border-line bg-soft text-faint"><History :size="16" /></span>
         <div class="flex min-w-0 flex-1 flex-col gap-0.5">
           <span class="text-ui-10.5 text-faint">全部会话</span>
-          <strong class="text-ui-18 font-semibold leading-none tracking-[-0.04em] text-ink">{{ String(state.sessions.length).padStart(2, '0') }}<small class="ml-1 text-ui-10 font-normal text-faint">次</small></strong>
+          <strong class="text-ui-18 font-semibold leading-none tracking-[-0.04em] text-ink">{{ String(totals.total).padStart(2, '0') }}<small class="ml-1 text-ui-10 font-normal text-faint">次</small></strong>
         </div>
-        <span class="hidden self-start text-ui-10 text-faint xl:block">本周 +{{ thisWeek }}</span>
+        <span class="hidden self-start text-ui-10 text-faint xl:block">本周 +{{ totals.week }}</span>
       </article>
       <article class="flex min-h-[60px] items-center gap-2.5 rounded-[13px] border border-line bg-surface px-3 py-2.5 shadow-card">
         <span class="grid h-[30px] w-[30px] flex-none place-items-center rounded-[8px] border border-line bg-soft text-faint"><Timer :size="16" /></span>
         <div class="flex min-w-0 flex-1 flex-col gap-0.5">
           <span class="text-ui-10.5 text-faint">累计连接时长</span>
-          <strong class="text-ui-18 font-semibold leading-none tracking-[-0.04em] text-ink">{{ (stats.totalSeconds / 3600).toFixed(1) }}<small class="ml-1 text-ui-10 font-normal text-faint">小时</small></strong>
+          <strong class="text-ui-18 font-semibold leading-none tracking-[-0.04em] text-ink">{{ (totals.seconds / 3600).toFixed(1) }}<small class="ml-1 text-ui-10 font-normal text-faint">小时</small></strong>
         </div>
-        <span class="hidden self-start text-ui-10 text-faint xl:block">{{ state.sessions.length }} 次会话</span>
+        <span class="hidden self-start text-ui-10 text-faint xl:block">{{ totals.total }} 次会话</span>
       </article>
       <article class="flex min-h-[60px] items-center gap-2.5 rounded-[13px] border border-line bg-surface px-3 py-2.5 shadow-card">
         <span class="grid h-[30px] w-[30px] flex-none place-items-center rounded-[8px] border border-line bg-soft text-faint"><ShieldCheck :size="16" /></span>
         <div class="flex min-w-0 flex-1 flex-col gap-0.5">
           <span class="text-ui-10.5 text-faint">正常结束比例</span>
-          <strong class="text-ui-18 font-semibold leading-none tracking-[-0.04em] text-ink">{{ stats.successRate }}<small class="ml-1 text-ui-10 font-normal text-faint">%</small></strong>
+          <strong class="text-ui-18 font-semibold leading-none tracking-[-0.04em] text-ink">{{ successRate }}<small class="ml-1 text-ui-10 font-normal text-faint">%</small></strong>
         </div>
         <span class="hidden self-start rounded bg-success-soft px-1.5 py-0.5 text-ui-10 text-success xl:block">后端记录</span>
       </article>
@@ -200,7 +234,7 @@ function resetFilters() {
           <span class="text-ui-10.5 text-faint">平均会话时长</span>
           <strong class="text-ui-18 font-semibold leading-none tracking-[-0.04em] text-ink">{{ averageMinutes }}<small class="ml-1 text-ui-10 font-normal text-faint">分钟</small></strong>
         </div>
-        <span class="hidden self-start text-ui-10 text-faint xl:block">{{ activeCount }} 个进行中</span>
+        <span class="hidden self-start text-ui-10 text-faint xl:block">{{ totals.active }} 个进行中</span>
       </article>
     </section>
 
@@ -209,10 +243,10 @@ function resetFilters() {
         <div class="flex items-center gap-2">
           <History :size="16" class="text-faint" />
           <h2 class="text-ui-13.5 font-bold text-ink">全部会话</h2>
-          <span class="count-chip">{{ filteredSessions.length }}</span>
+          <span class="count-chip">{{ total }}</span>
         </div>
         <div class="flex flex-wrap items-center gap-2">
-          <el-button type="primary" class="!h-10 flex-none sm:!h-[34px]" @click="exportCsv"><Download :size="14" class="mr-1" />导出 CSV</el-button>
+          <el-button type="primary" class="!h-10 flex-none sm:!h-[34px]" :loading="exporting" @click="exportCsv"><Download :size="14" class="mr-1" />导出 CSV</el-button>
           <el-input v-model="search" clearable placeholder="搜索设备、地址或 ID" aria-label="搜索会话" class="min-w-[160px] flex-1 sm:!w-[200px] sm:flex-none">
             <template #prefix><Search :size="14" class="text-faint" /></template>
           </el-input>
@@ -225,6 +259,8 @@ function resetFilters() {
         </div>
       </div>
 
+      <div v-if="error" role="alert" class="px-3 py-2 text-danger">{{ error }} <el-button size="small" @click="retry++">重试</el-button></div>
+      <div v-loading="loading" :aria-busy="loading">
       <div ref="tableHost" class="hidden md:block">
       <el-table :data="filteredSessions" class="session-table" @row-click="openDetail">
         <el-table-column label="设备" :width="columnWidths[0]">
@@ -316,8 +352,11 @@ function resetFilters() {
         </el-empty>
       </div>
 
+      </div>
       <footer class="flex min-h-[34px] flex-wrap items-center gap-2 border-t border-line bg-soft px-3 text-ui-10.5 text-faint">
-        <span>显示 {{ filteredSessions.length }} 条记录</span>
+        <span>共 {{ total }} 条</span>
+        <el-pagination v-if="total > pageSize" v-model:current-page="page" :page-size="pageSize" :total="total"
+          size="small" layout="prev, pager, next" :pager-count="5" aria-label="会话记录分页" />
         <span class="h-0.5 w-0.5 rounded-full bg-line-strong"></span>
         <span>会话记录默认保留 90 天</span>
         <span class="ml-auto flex items-center gap-1"><Clock3 :size="11" /> 显示时区：{{ state.settings.timezone }}</span>

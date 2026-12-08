@@ -80,6 +80,7 @@ type Session struct {
 	copyExchange           *copyExchange
 	Wallpaper              *bool              `json:"wallpaper,omitempty"`
 	RenderMode             string             `json:"renderMode,omitempty"`
+	LegacyRDPConfirmed     bool               `json:"-"`
 	CertificateFingerprint string             `json:"-"`
 	Origin                 string             `json:"-"`
 	ID                     string             `json:"id"`

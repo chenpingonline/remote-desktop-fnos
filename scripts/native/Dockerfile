@@ -9,6 +9,8 @@ COPY freerdp.tar.gz /tmp/freerdp.tar.gz
 RUN python3 -c 'import hashlib,json; p="/tmp/freerdp.tar.gz"; assert hashlib.sha256(open(p,"rb").read()).hexdigest()==json.load(open("/tmp/freerdp-source.json"))["sha256"], "FreeRDP source hash mismatch"' && mkdir /tmp/freerdp && tar -xzf /tmp/freerdp.tar.gz --strip-components=1 -C /tmp/freerdp && find /tmp/freerdp -type f -exec touch {} +
 # Keep the bookworm ABI; build only the libraries/channels used by guacd.
 # Bound compiler memory for small Docker VMs and cross-architecture builds.
+COPY freerdp-classic-certificate.patch /tmp/freerdp-classic-certificate.patch
+RUN patch -d /tmp/freerdp -p1 < /tmp/freerdp-classic-certificate.patch
 ARG TARGETARCH
 RUN --mount=type=cache,target=/tmp/freerdp-build,id=remote-desktop-freerdp3-${TARGETARCH},sharing=locked \
     cmake -S /tmp/freerdp -B /tmp/freerdp-build -G Ninja \
@@ -16,7 +18,7 @@ RUN --mount=type=cache,target=/tmp/freerdp-build,id=remote-desktop-freerdp3-${TA
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/opt/remote-desktop -DCMAKE_INSTALL_LIBDIR=lib \
     -DCMAKE_C_FLAGS_RELEASE="-O2 -DNDEBUG" \
     -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF \
-    -DWITH_CLIENT=OFF -DWITH_CLIENT_COMMON=ON -DWITH_CLIENT_CHANNELS=ON \
+    -DWITH_ADD_PLUGIN_TO_RPATH=ON -DWITH_CLIENT=OFF -DWITH_CLIENT_COMMON=ON -DWITH_CLIENT_CHANNELS=ON \
     -DWITH_SERVER=OFF -DWITH_SHADOW=OFF -DWITH_X11=OFF -DWITH_WAYLAND=OFF \
     -DWITH_CLIENT_SDL=OFF -DWITH_WINPR_TOOLS=OFF -DWITH_SAMPLE=OFF -DWITH_MANPAGES=OFF -DBUILD_TESTING=OFF \
     -DWITH_ALSA=OFF -DWITH_PULSE=OFF -DWITH_CUPS=OFF -DWITH_PCSC=OFF -DWITH_FUSE=OFF \
@@ -36,6 +38,7 @@ COPY clipboard-unicode.patch /tmp/clipboard-unicode.patch
 RUN patch -p1 < /tmp/clipboard-unicode.patch && make -C src/common -j4
 RUN make -j4 && make install
 RUN grep -Fq 'syslog(priority, "%s", message);' src/guacd/log.c && sed -i 's/syslog(priority, "%s", message);/\/\* Host syslog disabled: owned supervisor filters stderr. \*\/ (void)priority;/' src/guacd/log.c && make -C src/guacd -j4 && make -C src/guacd install
+COPY rdp-certificate-probe.c src/protocols/rdp/rdp-certificate-probe.c
 COPY patch-certificate-verifier.py /tmp/patch-certificate-verifier.py
 RUN python3 /tmp/patch-certificate-verifier.py && make -C src/protocols/rdp -j4 && make -C src/protocols/rdp install
 COPY patch-display-scaling.py /tmp/patch-display-scaling.py
@@ -52,6 +55,7 @@ RUN python3 /tmp/patch-file-clipboard.py && make -C src/protocols/rdp -j4 LIBS="
 COPY vnc-clipboard-write.patch /tmp/vnc-clipboard-write.patch
 RUN patch -p1 < /tmp/vnc-clipboard-write.patch && make -C src/protocols/vnc -j4 && make -C src/protocols/vnc install
 RUN mkdir -p /out/bin /out/lib /out/licenses && cp /opt/remote-desktop/sbin/guacd /out/bin/ && cp -aL /opt/remote-desktop/lib/*.so* /out/lib/ && cp LICENSE /out/licenses/Guacamole-LICENSE && cp NOTICE /out/licenses/Guacamole-NOTICE && dpkg-query -W > /out/dependencies.tsv && \
+ install -D -m644 /opt/remote-desktop/lib/freerdp3/libguac-common-svc-client.so /out/lib/freerdp3/libguac-common-svc-client.so && \
  find /opt/remote-desktop -type f -name '*.so*' -o -name guacd | xargs ldd | awk '/=> \/(usr\/)?lib/{print $3}' | sort -u | while read lib; do case "$lib" in */libc.so.*|*/libm.so.*|*/libpthread.so.*|*/libdl.so.*|*/librt.so.*|*/ld-linux*) ;; *) cp -L "$lib" /out/lib/ ;; esac; done && \
  mkdir -p /out/licenses/debian-copyrights /out/licenses/common-licenses && \
  for copyright in /usr/share/doc/*/copyright; do package=$(basename "$(dirname "$copyright")"); install -D -m 0644 "$copyright" "/out/licenses/debian-copyrights/$package/copyright"; done && \
@@ -72,7 +76,7 @@ COPY test-runtime.py /tmp/test-runtime.py
 RUN cc /tmp/pin-rdp-certificate.c $(pkg-config --cflags --libs freerdp3 winpr3 openssl) -o /pin && \
     LD_LIBRARY_PATH=/out/lib OPENSSL_MODULES=/out/lib/ossl-modules python3 /tmp/test-runtime.py && \
     python3 /tmp/test-certificate-pin.py && \
-    for mode in missing correct changed legacy other-port trusted-mismatch; do \
+    for mode in missing correct changed legacy other-port trusted-mismatch probe-nla probe-tls probe-rdp probe-broken pin-to-rdp allow-rdp allow-to-tls probe-classic-x509 pin-classic-x509 changed-classic-x509 allow-to-x509; do \
         RD_TEST_PIN_MODE="$mode" RD_TEST_PIN_TOOL=/pin python3 /tmp/test-certificate-diagnostic.py || exit 1; \
     done
 COPY guacd-unix-socket.patch /tmp/guacd-unix-socket.patch

@@ -1,5 +1,5 @@
 import base64, collections, hashlib, os, pathlib, signal, socket, ssl, subprocess, time
-import io, select, tempfile
+import io, math, select, struct, tempfile
 from PIL import Image
 
 root=pathlib.Path('/qa');root.mkdir(exist_ok=True)
@@ -83,15 +83,21 @@ try:
             parts.append(f.read(int(digits)).decode())
             if f.read(1)==b';':return parts
     send('select','rdp');args=read();assert args[0]=='args'
-    for ins in [('size','1024','768','96'),('audio',),('video',),('image','image/png','image/jpeg'),('timezone','UTC')]:send(*ins)
-    params={'hostname':'127.0.0.1','port':'3389','username':username,'password':password,'security':'tls','ignore-cert':'false','disable-audio':'true','cert-fingerprints':'sha256:'+fingerprint,'resize-method':'display-update'}
-    if shadow:params['security']='nla'
+    for ins in [('size','1024','768','96'),('audio','audio/L16','audio/L8'),('video',),('image','image/png','image/jpeg'),('timezone','UTC')]:send(*ins)
+    params={'hostname':'127.0.0.1','port':'3389','username':username,'password':password,'security':'any','ignore-cert':'false','disable-audio':'false','cert-fingerprints':'sha256:'+fingerprint,'resize-method':'display-update'}
     if os.environ.get('QA_DOMAIN'):params['domain']=os.environ['QA_DOMAIN']
     if os.environ.get('QA_DISABLE_GFX')=='1':params['disable-gfx']='true';params['force-lossless']='true'
     send('connect',*(params.get(a,'') for a in args[1:]))
     seen=collections.Counter();started=time.monotonic();deadline=started+60;images={};valid_image=False
+    audio_streams = {}
+    def track_audio(msg):
+        if msg[0] == 'audio':
+            audio_streams[msg[1]] = msg[2]
+            send('ack', msg[1], 'OK', 0)
+        elif msg[0] == 'end':
+            audio_streams.pop(msg[1], None)
     while time.monotonic()<deadline:
-        msg=read();op=msg[0];seen[op]+=1
+        msg=read();op=msg[0];seen[op]+=1;track_audio(msg)
         if op=='error':raise RuntimeError(str(msg))
         if op=='sync':send('sync',msg[1])
         if op=='img':images[msg[1]]={'type':msg[4],'data':bytearray()}
@@ -114,6 +120,37 @@ try:
             break
     else:raise RuntimeError('no image '+str(dict(seen)))
     if not shadow:
+        # Feed the XRDP session's sound sink the same PCM framing used by its
+        # PulseAudio module. Match samples received through RDPSND and guacd.
+        for _ in range(100):
+            sinks = [path for folder in ('/run/xrdp', '/tmp/.xrdp')
+                     for path in pathlib.Path(folder).rglob('xrdp_chansrv_audio_out_socket_*')]
+            if sinks:
+                break
+            time.sleep(.1)
+        assert sinks, 'XRDP sound output channel did not open'
+        samples = [round(8000 * math.sin(i * math.tau / 100)) for i in range(100)]
+        tone = b''.join(struct.pack('<hh', sample, sample) for sample in samples)
+        block = tone * 20
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sink:
+            sink.connect(str(sinks[0]))
+            for _ in range(10):
+                sink.sendall(struct.pack('<II', 0, len(block) + 8) + block)
+            sink.sendall(struct.pack('<II', 1, 8))
+            received_audio = bytearray()
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:
+                msg = read()
+                track_audio(msg)
+                if msg[0] == 'sync':
+                    send('sync', msg[1])
+                if msg[0] == 'blob' and audio_streams.get(msg[1], '').startswith('audio/L16;'):
+                    received_audio.extend(base64.b64decode(msg[2]))
+                    if tone * 4 in received_audio:
+                        break
+            else:
+                raise AssertionError('Expected test tone missing from RDP audio')
+        print('RDP test tone received through packaged sound channel', flush=True)
         # Read and write the desktop selection across the actual CLIPRDR channel.
         selection = ['xclip', '-selection', 'clipboard', '-target', 'UTF8_STRING']
         desktop_env = dict(os.environ, DISPLAY=':10', XAUTHORITY='/home/rdpqa/.Xauthority')

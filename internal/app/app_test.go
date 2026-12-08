@@ -159,6 +159,7 @@ func TestTicketCompetitionAndDisplayReadiness(t *testing.T) {
 	}
 	defer listener.Close()
 	a.cfg.Guacd = listener.Addr().String()
+	audioHandshake := make(chan bool, 1)
 	display := make(chan struct{})
 	resized := make(chan []string, 1)
 	go func() {
@@ -169,10 +170,21 @@ func TestTicketCompetitionAndDisplayReadiness(t *testing.T) {
 		defer c.Close()
 		d := guac.NewDecoder(c)
 		d.Read()
-		c.Write([]byte(guac.Encode("args", "VERSION_1_5_0", "hostname")))
+		c.Write([]byte(guac.Encode("args", "VERSION_1_5_0", "hostname", "disable-audio")))
+		var pcm, playback bool
 		for i := 0; i < 6; i++ {
-			d.Read()
+			parts, err := d.Read()
+			if err != nil {
+				return
+			}
+			switch parts[0] {
+			case "audio":
+				pcm = strings.Join(parts, ",") == "audio,audio/L16,audio/L8"
+			case "connect":
+				playback = parts[len(parts)-1] == "false"
+			}
 		}
+		audioHandshake <- pcm && playback
 		c.Write([]byte(guac.Encode("ready", "uuid")))
 		<-display
 		c.Write([]byte(guac.Encode("size", "0", "800", "600") + guac.Encode("sync", "123")))
@@ -193,7 +205,7 @@ func TestTicketCompetitionAndDisplayReadiness(t *testing.T) {
 	ticket := object(t, call(a, "alice", "POST", "/sessions/"+sid+"/ticket", nil))["ticket"].(string)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	wrong, _, wrongErr := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+Prefix+"/api/v1/tunnel?ticket="+ticket, &websocket.DialOptions{Subprotocols: []string{"guacamole"}, HTTPClient: srv.Client(), HTTPHeader: http.Header{"Origin": {"https://other-nas.example"}, "X-Trim-Userid": {"alice"}}})
+	wrong, _, wrongErr := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+Prefix+"/api/v1/tunnel?audio=pcm&ticket="+ticket, &websocket.DialOptions{Subprotocols: []string{"guacamole"}, HTTPClient: srv.Client(), HTTPHeader: http.Header{"Origin": {"https://other-nas.example"}, "X-Trim-Userid": {"alice"}}})
 	if wrongErr == nil {
 		wrong.CloseNow()
 		t.Fatal("cross-origin ticket accepted")
@@ -206,7 +218,7 @@ func TestTicketCompetitionAndDisplayReadiness(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			ws, _, e := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+Prefix+"/api/v1/tunnel?ticket="+ticket, &websocket.DialOptions{Subprotocols: []string{"guacamole"}, HTTPClient: srv.Client(), HTTPHeader: http.Header{"Origin": {srv.URL}, "X-Trim-Userid": {"alice"}}})
+			ws, _, e := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+Prefix+"/api/v1/tunnel?audio=pcm&ticket="+ticket, &websocket.DialOptions{Subprotocols: []string{"guacamole"}, HTTPClient: srv.Client(), HTTPHeader: http.Header{"Origin": {srv.URL}, "X-Trim-Userid": {"alice"}}})
 			if e == nil {
 				successes.Add(1)
 				connsMu.Lock()
@@ -225,6 +237,14 @@ func TestTicketCompetitionAndDisplayReadiness(t *testing.T) {
 	}
 	a.mu.Unlock()
 	close(display)
+	select {
+	case negotiated := <-audioHandshake:
+		if !negotiated {
+			t.Fatal("RDP browser audio was not negotiated")
+		}
+	case <-ctx.Done():
+		t.Fatal("engine handshake timed out")
+	}
 	ws := conns[0]
 	for i := 0; i < 3; i++ {
 		if _, _, e = ws.Read(ctx); e != nil {

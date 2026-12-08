@@ -6,6 +6,7 @@ import (
 	"html/template"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -22,6 +23,7 @@ type loginAttempts struct {
 }
 type remoteLogin struct {
 	token, host string
+	secure      bool
 	user        User
 	expires     time.Time
 }
@@ -34,8 +36,26 @@ func currentRemoteLogin(r *http.Request) *remoteLogin {
 func (a *remoteAccess) valid(login *remoteLogin, now time.Time) bool {
 	return login != nil && a.logins[login.token] == login && now.Before(login.expires)
 }
+
+// A TLS-terminating proxy preserves Host and sets X-Forwarded-Proto itself.
+func remoteHTTPS(r *http.Request) bool {
+	return r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+}
+
+func remoteSessionCookie(r *http.Request) *http.Cookie {
+	c := &http.Cookie{Name: "rd-remote-http", Path: Prefix + "/", HttpOnly: true, SameSite: http.SameSiteStrictMode}
+	if remoteHTTPS(r) {
+		c.Name, c.Secure = remoteCookie, true
+	}
+	return c
+}
+
 func remoteOriginMatches(r *http.Request, origin string) bool {
-	expected, ok := normalizeOrigin("https://" + r.Host)
+	scheme := "http://"
+	if remoteHTTPS(r) {
+		scheme = "https://"
+	}
+	expected, ok := normalizeOrigin(scheme + r.Host)
 	return ok && expected == origin
 }
 
@@ -81,9 +101,9 @@ func (a *App) serveRemote(server *http.Server, w http.ResponseWriter, r *http.Re
 		return
 	}
 	var login *remoteLogin
-	if c, err := r.Cookie(remoteCookie); err == nil {
+	if c, err := r.Cookie(remoteSessionCookie(r).Name); err == nil {
 		candidate := a.remote.logins[c.Value]
-		if a.remote.valid(candidate, time.Now()) && candidate.host == r.Host {
+		if a.remote.valid(candidate, time.Now()) && candidate.host == r.Host && candidate.secure == remoteHTTPS(r) {
 			login = candidate
 		}
 	}
@@ -121,7 +141,9 @@ func (a *App) serveRemote(server *http.Server, w http.ResponseWriter, r *http.Re
 		a.mu.Lock()
 		a.endRemoteLogin(login.token)
 		a.mu.Unlock()
-		http.SetCookie(w, &http.Cookie{Name: remoteCookie, Path: Prefix + "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: -1})
+		cookie := remoteSessionCookie(r)
+		cookie.MaxAge = -1
+		http.SetCookie(w, cookie)
 		http.Redirect(w, r, remoteLoginPath, 303)
 		return
 	}
@@ -175,8 +197,10 @@ func (a *App) signInRemote(server *http.Server, w http.ResponseWriter, r *http.R
 		showRemoteLogin(w, 429, "已达到登录数量上限，请稍后再试")
 		return
 	}
-	login := &remoteLogin{token: randomID(), host: r.Host, user: User{UID: config.Owner, Name: config.Username, Remote: true}, expires: time.Now().Add(8 * time.Hour)}
+	login := &remoteLogin{token: randomID(), host: r.Host, secure: remoteHTTPS(r), user: User{UID: config.Owner, Name: config.Username, Remote: true}, expires: time.Now().Add(8 * time.Hour)}
 	a.remote.logins[login.token] = login
-	http.SetCookie(w, &http.Cookie{Name: remoteCookie, Value: login.token, Path: Prefix + "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: 8 * 60 * 60})
+	cookie := remoteSessionCookie(r)
+	cookie.Value, cookie.MaxAge = login.token, 8*60*60
+	http.SetCookie(w, cookie)
 	http.Redirect(w, r, Prefix+"/", 303)
 }

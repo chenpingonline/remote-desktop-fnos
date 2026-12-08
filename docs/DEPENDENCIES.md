@@ -16,6 +16,8 @@ FreeRDP 源码由 `scripts/fetch-freerdp.py` 下载并检查固定 SHA-256；Doc
 
 FreeRDP 使用 Clang、Release/O2、关闭 LTO，并通过 BuildKit 按架构缓存编译目录。源码归档提取后刷新文件时间，防止升级源码时复用旧对象。macOS arm64 主机交叉构建 x86 时需使用正常工作的 x86 模拟器；本地 QEMU 7.0/8.2.2 曾出现编译器及系统 grep 崩溃，切换到经官方发布包 SHA-256 校验的 QEMU 10.2.3 后，grep 隔离检查通过。模拟器属于构建主机工具，不随 FPK 分发。
 
+RDP 预检和会话都使用私有 guacd 的 `security=any`。TLS 证书由 FreeRDP 的证书回调提供。`freerdp-classic-certificate.patch` 在传统 RDP 的 MCS 响应解析完成后，把服务端提供的 X.509 原始证书链交给同一回调，再进入登录阶段。专有 RSA 证书和无证书的连接需要逐次确认。协商失败、证书格式错误或已过期时不能通过此确认继续。
+
 旧的 `scripts/native/pin-rdp-certificate.c` 辅助工具已改用 FreeRDP 3 证书 API；FreeRDP 3 使用独立 server 证书文件，不能沿用 2.x 的 known_hosts2 测试假设。主应用依然采用后端授权的会话证书指纹，不依赖该辅助工具或共享信任存储。
 
 Guacamole 1.6.0 保留原版本及源码哈希，通过 `patch-freerdp3-lifecycle.py` 回移图形初始化时序修复：FreeRDP 3.31+ 在连接激活时才创建缓存，GDI 与绘制回调须移至 PostConnect。参考上游 [rdp.c（bb1ba8e）](https://github.com/apache/guacamole-server/blob/bb1ba8ed1414ec6a239cea265d4e9c7e23b9c6a3/src/protocols/rdp/rdp.c)。同时仅允许弃用警告不作为编译错误，避免 FreeRDP 3.x 仍保留的弃用声明阻断接口检测；其他编译错误检查保留。

@@ -23,7 +23,7 @@ const emit = defineEmits<{ close: [] }>();
             <h3 id="prepare-windows-rdp" class="mb-2 text-sm font-bold text-ink">开启 RDP 远程桌面</h3>
             <ol class="list-decimal space-y-2 pl-5">
               <li>在目标电脑的“设置 → 系统 → 系统信息（关于）”查看 Windows 版本。专业版、企业版、教育版及 Windows Server 支持作为远程桌面主机；家庭版不能接受系统自带的 RDP 连接。</li>
-              <li>打开“设置 → 系统 → 远程桌面”，启用远程桌面。管理员账户默认可连接；其他账户需添加到“远程桌面用户”。保留网络级别身份验证 (NLA)。</li>
+              <li>打开“设置 → 系统 → 远程桌面”，启用远程桌面。管理员账户默认可连接；其他账户需添加到“远程桌面用户”。支持网络级别身份验证（NLA）的电脑可以保持开启。</li>
               <li>准备目标电脑的账户名和账户密码。使用 Windows 账户密码，不是 Windows Hello PIN；本地账户可用“电脑名\用户名”，域账户可用“域名\用户名”。Microsoft 账户使用对应的登录邮箱和密码。</li>
               <li>在命令提示符运行 <code>ipconfig</code>，找到当前连接网卡的 IPv4 地址。在本应用新建连接，协议选 RDP，主机地址填该 IP，端口默认 3389；若已改过远程桌面端口，填写实际端口。</li>
               <li>选择或新建 RDP 凭据，填写上述账户。让目标电脑保持开机且暂不睡眠，先检查 NAS 到目标端口的 TCP 连通性，再点击“连接”。确认 Windows 防火墙允许当前网络配置文件下的远程桌面入站连接，无需关闭整个防火墙。</li>

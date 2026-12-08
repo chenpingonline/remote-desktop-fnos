@@ -614,6 +614,7 @@ onBeforeUnmount(() => {
         :initial="certificate.initial"
         :for-connection="certificate.forConnection"
         @close="certificate = null"
+        @cancel-connection="cancelProgress"
         @ready="certificateReady"
       />
     </div>

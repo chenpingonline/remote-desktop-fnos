@@ -18,15 +18,17 @@ callback=r'''
 static int rdp_verify_session_certificate(freerdp* instance,
         const BYTE* data, size_t length, const char* hostname, UINT16 port,
         DWORD flags) {
-    (void) flags;
     rdpContext* context = GUAC_RDP_CONTEXT(instance);
     guac_client* client = ((rdp_freerdp_context*) context)->client;
     guac_rdp_client* rdp_client = (guac_rdp_client*) client->data;
     guac_rdp_settings* settings = rdp_client->settings;
     const char* expected = settings->certificate_fingerprints;
+    if (!hostname || strcasecmp(hostname, settings->hostname) || port != settings->port)
+        return 0;
+    if (flags == VERIFY_CERT_FLAG_LEGACY && !data && !length)
+        return expected && !strcmp(expected, "allow-legacy-once") ? 2 : 0;
     if (!expected || strlen(expected) != 71 || strncmp(expected, "sha256:", 7)
-            || !hostname || strcasecmp(hostname, settings->hostname)
-            || port != settings->port || !data || length > 262144) {
+            || !data || length > 262144) {
         guac_client_log(client, GUAC_LOG_WARNING, "Session certificate authorization missing");
         return 0;
     }
@@ -69,4 +71,21 @@ s=s.replace(marker,marker+r'''
 marker='    rdp_inst->Authenticate = rdp_freerdp_authenticate;'
 assert s.count(marker)==1
 s=s.replace(marker,marker+'\n    rdp_inst->VerifyX509Certificate = rdp_verify_session_certificate;')
+p.write_text(s)
+
+# Handle a credential-free inspection on the private engine connection.
+p = Path('src/protocols/rdp/user.c')
+s = p.read_text()
+marker = 'int guac_rdp_user_join_handler('
+assert s.count(marker) == 1
+s = s.replace(marker, '#include "rdp-certificate-probe.c"\n\n' + marker)
+marker = '        /* Start client thread */'
+assert s.count(marker) == 1
+s = s.replace(marker, r'''        if (settings->certificate_fingerprints
+                && !strcmp(settings->certificate_fingerprints, "inspect-only")) {
+            rdp_probe_target(user, settings);
+            return 1; /* Inspection is complete. Never start a desktop thread. */
+        }
+
+''' + marker)
 p.write_text(s)

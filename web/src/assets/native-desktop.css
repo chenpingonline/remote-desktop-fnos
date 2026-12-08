@@ -1233,8 +1233,8 @@
 .remote-session-header { display: flex; align-items: center; gap: 16px; min-height: 52px; flex-shrink: 0; padding: 0 12px; border-bottom: 1px solid var(--border); background: var(--surface); }
 .remote-tab-group { display: flex; align-items: center; flex: 1; min-width: 0; gap: 6px; }
 .remote-session-tabs { display: flex; min-width: 0; overflow-x: auto; gap: 4px; scrollbar-width: thin; }
-.remote-session-tab { display: flex; align-items: center; flex-shrink: 0; max-width: 224px; border: 1px solid transparent; border-radius: 9px; color: var(--text-2); }
-.remote-session-tab.is-active { color: var(--brand); background: var(--surface-2); border-color: var(--border); }
+.remote-session-tab { display: flex; align-items: center; flex-shrink: 0; max-width: 224px; border: 1px solid var(--border-strong); border-radius: 9px; color: var(--text-2); }
+.remote-session-tab.is-active { color: var(--brand); background: var(--surface-2); border-color: var(--text-3); }
 .remote-session-tab > button[role="tab"] { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 36px; padding: 7px 6px 7px 10px; border: 0; background: transparent; color: inherit; font-size: 13px; font-weight: 600; }
 .remote-session-tab > button[role="tab"] span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .remote-session-tab svg { flex-shrink: 0; }
@@ -1326,6 +1326,23 @@
   .native-desktop .session-settings-heading button { min-height: 44px; width: 44px; }
 }
 
+.native-desktop .session-clipboard-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 36px;
+}
+.native-desktop .session-clipboard-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.native-desktop .session-clipboard-option label {
+  white-space: nowrap;
+  color: var(--text);
+  font-weight: 600;
+  cursor: pointer;
+}
 .native-desktop .session-wallpaper-switch {
   appearance: none;
   width: 34px;

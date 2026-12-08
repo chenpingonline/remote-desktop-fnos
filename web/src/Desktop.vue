@@ -125,7 +125,7 @@ function updateSettingsBounds() {
 }
 watch(settingsOpen, (open) => { if (open) nextTick(updateSettingsBounds); });
 watch(() => props.active, (active) => {
-  if (active === false) { leaveCanvas(); closeTools(); clipboardOpen.value = false; }
+  if (active === false) { stopKeyboardInput(); leaveCanvas(); closeTools(); clipboardOpen.value = false; }
   else if (props.fileClipboard && fileOffer()) nextTick(() => canvas.value?.focus({ preventScroll: true }));
 });
 const contentLabelId = useId();
@@ -177,6 +177,12 @@ function fadeHandleLater() {
 function wakeHandle() { clearTimeout(fadeTimer); handleFaded.value = false; }
 function showTools() { clearTimeout(toolsTimer); wakeHandle(); toolsOpen.value = true; }
 function closeTools() { toolsOpen.value = false; settingsOpen.value = false; fadeHandleLater(); }
+let playbackContext: AudioContext | null = null;
+function resumePlayback() {
+  if (playbackContext && playbackContext.state !== "running") {
+    void playbackContext.resume().catch(() => {});
+  }
+}
 function operateDesktop() {
   closeTools();
   if (props.protocol === "vnc") syncLocalClipboard();
@@ -374,6 +380,7 @@ let useRemoteClipboard = false;
 let clipboardQueue = Promise.resolve(), clipboardRevision = 0;
 const clipboardTransfers = new Set<() => void>();
 function stopClipboard() {
+  stopKeyboardInput();
   useRemoteClipboard = false;
   ++clipboardRevision;
   for (const cancel of clipboardTransfers) cancel();
@@ -404,6 +411,7 @@ function leaveCanvas() {
   release();
 }
 function leaveWorkspace() {
+  stopKeyboardInput();
   leaveCanvas();
   clearFileOffer();
   copyGestureAt = 0;
@@ -498,7 +506,7 @@ function offerText(value: string, confirm: boolean): Promise<boolean> {
 }
 function transferText(value: string, paste = false) {
   const generation = pasteGeneration;
-  const stillActive = () => generation === pasteGeneration && clipboardActive() && !(props.fileClipboard && fileOffer());
+  const stillActive = () => !keyboardPaste.value && generation === pasteGeneration && clipboardActive() && !(props.fileClipboard && fileOffer());
   const operation = clipboardQueue.catch(() => {}).then(async () => {
     if (!stillActive()) return;
     if (props.protocol === "vnc" && initialEncoding === "ISO8859-1" && /[^\u0000-\u00ff]/u.test(value)) {
@@ -536,7 +544,7 @@ function transferText(value: string, paste = false) {
   clipboardQueue = operation.catch((e) => { if (!closed) setClipboardInfo(String(e.message || e), true); });
 }
 async function syncLocalClipboard() {
-  if (useRemoteClipboard || !clipboardActive() || (props.fileClipboard && fileOffer())) return;
+  if (keyboardPaste.value || useRemoteClipboard || !clipboardActive() || (props.fileClipboard && fileOffer())) return;
   const revision = ++clipboardRevision;
   try {
     const value = await navigator.clipboard.readText();
@@ -568,7 +576,11 @@ function pasteText(event: ClipboardEvent) {
   }
   useRemoteClipboard = false;
   text.value = event.clipboardData.getData("text/plain");
-  transferText(text.value, true);
+  pasteLocalText(text.value);
+}
+function pasteLocalText(value: string) {
+  if (keyboardPaste.value) void sendKeyboardText(value);
+  else transferText(value, true);
 }
 async function pasteWithControl() {
   const revision = ++clipboardRevision;
@@ -577,9 +589,13 @@ async function pasteWithControl() {
     const value = await navigator.clipboard.readText();
     if (revision !== clipboardRevision || !clipboardActive()) return;
     text.value = value;
-    transferText(value, true);
+    pasteLocalText(value);
   } catch {
     if (revision !== clipboardRevision || !clipboardActive()) return;
+    if (keyboardPaste.value) {
+      setClipboardInfo("无法读取本机文字，请在剪贴板面板粘贴后发送", true);
+      return;
+    }
     // A manual text offer may still be waiting for Windows on plain HTTP.
     await clipboardQueue;
     if (revision !== clipboardRevision || !clipboardActive() || textOfferFailed) return;
@@ -610,7 +626,7 @@ function clipboardShortcut(event: KeyboardEvent) {
     copyGestureAt = Date.now();
   }
   const offer = props.fileClipboard && fileOffer();
-  if (paste && useRemoteClipboard && (!offer || offer.source === props.sessionId)) {
+  if (paste && (!keyboardPaste.value || offer) && useRemoteClipboard && (!offer || offer.source === props.sessionId)) {
     // A copy/cut inside this focused RDP desktop belongs to the remote app.
     // Its native clipboard can already be pasted, even before text reaches us.
     event.preventDefault();
@@ -627,7 +643,7 @@ function clipboardShortcut(event: KeyboardEvent) {
   }
   if (!props.clipboard && !(props.fileClipboard && event.metaKey && ["c", "x"].includes(key))) return;
   if (((event.ctrlKey || event.metaKey) && key === "v") || (event.shiftKey && key === "insert")) {
-    if (localMac && event.ctrlKey && !event.metaKey && key === "v" && !event.altKey) {
+    if (key === "v" && !event.altKey && ((localMac && event.ctrlKey && !event.metaKey) || (keyboardPaste.value && !localMac && event.metaKey))) {
       event.preventDefault();
       event.stopImmediatePropagation();
       release();
@@ -675,12 +691,77 @@ async function receiveRemoteText(value: string) {
   }
 }
 function sendText() {
+  if (keyboardPaste.value) { void sendKeyboardText(text.value); return; }
   useRemoteClipboard = false;
   clearFileOffer();
   lastRemoteText = undefined;
   canvas.value?.focus({ preventScroll: true });
   ++clipboardRevision;
   transferText(text.value);
+}
+const keyboardPaste = ref(false);
+watch(keyboardPaste, () => {
+  ++pasteGeneration;
+  ++clipboardRevision;
+  stopKeyboardInput();
+  useRemoteClipboard = false;
+  lastRemoteText = undefined;
+}, { flush: "sync" });
+const keyboardSending = ref(false);
+let keyboardRun = 0;
+let composingHex = false;
+function stopKeyboardInput() {
+  if (!keyboardSending.value) return;
+  ++keyboardRun;
+  if (composingHex && connected) {
+    client.sendKeyEvent(1, 0xff1b);
+    client.sendKeyEvent(0, 0xff1b);
+  }
+  composingHex = false;
+  keyboardSending.value = false;
+  setClipboardInfo("键盘输入已停止");
+}
+watch(clipboardOpen, open => { if (!open) stopKeyboardInput(); }, { flush: "sync" });
+async function sendKeyboardText(value: string) {
+  if (keyboardSending.value || props.protocol !== "rdp" || !connected || !value) return;
+  const chars = Array.from(value.replace(/\r\n?/g, "\n"));
+  if (chars.some(ch => ch !== "\t" && ch !== "\n" && /[\x00-\x1f\x7f-\x9f]/.test(ch))) {
+    setClipboardInfo("文本含有无法通过键盘输入的控制字符", true);
+    return;
+  }
+  release();
+  const run = ++keyboardRun;
+  const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+  const tap = (key: number) => { client.sendKeyEvent(1, key); client.sendKeyEvent(0, key); };
+  clipboardOpen.value = true;
+  keyboardSending.value = true;
+  try {
+    for (const [index, ch] of chars.entries()) {
+      if (run !== keyboardRun) return;
+      setClipboardInfo(`键盘输入 ${index} / ${chars.length}`);
+      if (ch === "\n") tap(0xff0d);
+      else {
+        // GTK Unicode entry avoids layout-dependent punctuation and surrogate splitting.
+        client.sendKeyEvent(1, 0xffe3);
+        client.sendKeyEvent(1, 0xffe1);
+        tap(0x55);
+        client.sendKeyEvent(0, 0xffe1);
+        client.sendKeyEvent(0, 0xffe3);
+        composingHex = true;
+        await pause(35);
+        if (run !== keyboardRun) return;
+        for (const digit of ch.codePointAt(0)!.toString(16)) tap(digit.charCodeAt(0));
+        tap(0x20);
+        composingHex = false;
+      }
+      await pause(45);
+    }
+    if (run === keyboardRun) setClipboardInfo(`已通过键盘发送 ${chars.length} 个字符`);
+  } catch {
+    if (run === keyboardRun) { stopKeyboardInput(); setClipboardInfo("键盘发送中断，请检查远端已输入的内容", true); }
+  } finally {
+    if (run === keyboardRun) keyboardSending.value = false;
+  }
 }
 async function copyText() {
   try {
@@ -788,7 +869,26 @@ onMounted(async () => {
     });
     observer = new ResizeObserver(updateViewport);
     observer.observe(canvas.value!);
-    client.connect(new URLSearchParams({ ticket: t.ticket }).toString());
+    const query = new URLSearchParams({ ticket: t.ticket });
+    if (props.protocol === "rdp") {
+      playbackContext = Guacamole.AudioContextFactory.getAudioContext();
+      if (playbackContext) {
+        query.set("audio", "pcm");
+        resumePlayback();
+        client.onaudio = (stream: any, mime: string) => {
+          const player = Guacamole.AudioPlayer.getInstance(stream, mime);
+          if (player) {
+            // Drop live audio while autoplay is blocked to avoid replaying old sound on click.
+            const play = stream.onblob;
+            stream.onblob = (data: string) => {
+              if (playbackContext?.state === "running") play(data);
+            };
+          }
+          return player;
+        };
+      }
+    }
+    client.connect(query.toString());
     timer = setInterval(async () => {
       try {
         const s = await api("/sessions/" + props.sessionId);
@@ -831,7 +931,7 @@ onBeforeUnmount(() => {
 });
 </script>
 <template>
-  <section ref="panel" class="desktop-panel">
+  <section ref="panel" class="desktop-panel" @click.capture="resumePlayback" @keydown.capture="resumePlayback" @pointerup.capture="resumePlayback">
     <button v-if="!toolbarTarget" class="desktop-tools-handle" :class="{ 'handle-faded': handleFaded && !toolsOpen, 'handle-behind-settings': settingsOpen }"
       :style="{ left: handleLeft + 'px', top: handleTop + 'px' }"
       :aria-label="toolsOpen ? '收起桌面工具栏' : '显示桌面工具栏'" :aria-expanded="toolsOpen"
@@ -849,7 +949,7 @@ onBeforeUnmount(() => {
           <button v-if="clipboard || fileClipboard" ref="clipboardButton" aria-label="剪贴板" :class="{ 'session-settings-active': clipboardOpen }" :title="'剪贴板 · ' + clipboardInfo" :aria-description="clipboardInfo" :aria-expanded="clipboardOpen" :aria-controls="clipboardId + '-panel'" @click="toggleClipboard"><Clipboard :size="16"/><span v-if="!toolbarTarget" class="secondary-label">剪贴板</span><span v-if="clipboardAttention" class="clipboard-attention" aria-hidden="true"/></button>
           <button v-if="!toolbarTarget" aria-label="全屏" @click="fullscreen"><Maximize :size="16"/></button>
           <button v-if="!toolbarTarget" aria-label="断开" @click="disconnect"><Unplug :size="16"/><span class="secondary-label">断开</span></button>
-          <button v-if="['已断开', '连接失败', '已中断'].includes(status)" @click="emit('reconnect')">重新连接</button>
+          <button v-if="!toolbarTarget && ['已断开', '连接失败', '已中断'].includes(status)" @click="emit('reconnect')">重新连接</button>
         </div>
       </div>
       </Teleport>
@@ -885,12 +985,28 @@ onBeforeUnmount(() => {
             </fieldset></div>
           </section>
           <section class="session-settings-group"><h3>剪贴板</h3>
-            <label class="session-row">文本剪贴板<input class="session-wallpaper-switch" type="checkbox" role="switch" v-model="textEnabled" /></label>
+            <div class="session-clipboard-options">
+              <div class="session-clipboard-option">
+                <label :for="clipboardId + '-text'">文本剪贴板</label>
+                <input :id="clipboardId + '-text'" class="session-wallpaper-switch" type="checkbox" role="switch" v-model="textEnabled" />
+              </div>
+              <div v-if="protocol === 'rdp'" class="session-clipboard-option">
+                <label :for="clipboardId + '-files'">跨会话文件剪贴板</label>
+                <input :id="clipboardId + '-files'" class="session-wallpaper-switch" type="checkbox" role="switch" v-model="filesEnabled" />
+              </div>
+            </div>
+            <details v-if="protocol === 'rdp' && clipboard" class="session-scale-details">
+              <summary>高级选项</summary>
+              <div class="session-clipboard-option">
+                <label :for="clipboardId + '-keyboard'">使用键盘粘贴</label>
+                <input :id="clipboardId + '-keyboard'" v-model="keyboardPaste" class="session-wallpaper-switch" type="checkbox" role="switch" />
+              </div>
+              <p>适用于 Linux GTK 应用。输入较慢，换行会按下回车。</p>
+            </details>
             <label v-if="protocol === 'vnc' && textEnabled" class="session-row"><span class="font-semibold text-ink">文本编码</span><AppSelect
               v-model="clipboardEncoding" aria-label="剪贴板文本编码"
               :options="[{ value: 'UTF-8', label: 'UTF-8' }, { value: 'ISO8859-1', label: 'Latin-1（旧服务器）' }]"
             /></label>
-            <label v-if="protocol === 'rdp'" class="session-row">跨会话文件剪贴板<input class="session-wallpaper-switch" type="checkbox" role="switch" v-model="filesEnabled" /></label>
           </section>
           <section class="session-settings-group"><h3>键盘</h3>
             <label class="session-row">按键映射<AppSelect v-model="modifierMode" @change="changeModifierMode" aria-label="键盘映射" :options="[
@@ -917,7 +1033,7 @@ onBeforeUnmount(() => {
       class="remote-canvas"
       :class="{ 'remote-canvas-fit': zoom === 'fit' || zoom === 'fill' }"
       aria-label="远程桌面画布"
-      @pointerdown="operateDesktop"
+      @pointerdown="stopKeyboardInput(); operateDesktop()"
       @blur="leaveCanvas"
       @focus="syncLocalClipboard"
       @keydown.capture="clipboardShortcut"
@@ -934,13 +1050,15 @@ onBeforeUnmount(() => {
           aria-label="剪贴板文本"
           v-model="text"
           maxlength="262144"
+          :readonly="keyboardSending"
           placeholder="粘贴文本后发送到远端"
           @focus="release"
         />
         <div v-if="clipboard" class="clipboard-actions">
-          <button class="primary" :disabled="status !== '已连接'" @click="sendText">
+          <button class="primary" :disabled="keyboardSending || status !== '已连接'" @click="sendText">
             <Send :size="16" />发送到远端
           </button>
+          <button v-if="keyboardSending" @click="stopKeyboardInput">停止输入</button>
           <button @click="copyText">复制到本机</button>
         </div>
         <small role="status">{{ clipboardInfo }}</small>

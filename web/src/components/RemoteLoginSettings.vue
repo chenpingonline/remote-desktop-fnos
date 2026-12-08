@@ -25,7 +25,7 @@ const passwordInput = ref<HTMLInputElement>();
 const editButton = ref<HTMLButtonElement>();
 const passwordVisible = computed(() => enabled.value && (!saved.value?.hasPassword || editingPassword.value));
 const passwordIssue = computed(() => {
-  if (!passwordVisible.value) return "";
+  if (!passwordVisible.value || (saved.value?.hasPassword && password.value === "")) return "";
   if (Array.from(password.value).length < 8) return "密码至少需要 8 个字符";
   if (new TextEncoder().encode(password.value).length > 1024) return "密码最多可用 1024 字节";
   return "";
@@ -127,6 +127,7 @@ onMounted(load);
               name="remote-login-secret"
               :type="showPassword ? 'text' : 'password'"
               :readonly="!passwordReady"
+              :placeholder="saved.hasPassword ? '留空使用原密码' : undefined"
               autocomplete="new-password"
               autocapitalize="off"
               autocorrect="off"
@@ -147,7 +148,7 @@ onMounted(load);
             </button>
           </div>
           <div class="password-tools">
-            <span id="password-hint" :class="password && passwordIssue ? 'text-danger' : 'text-muted'" aria-live="polite">{{ passwordIssue || '至少 8 个字符' }}</span>
+            <span id="password-hint" :class="password && passwordIssue ? 'text-danger' : 'text-muted'" aria-live="polite">{{ passwordIssue || '新密码至少 8 个字符' }}</span>
             <button v-if="saved.hasPassword" type="button" class="password-action" @click="editPassword(false)">取消修改</button>
           </div>
         </template>
@@ -179,6 +180,7 @@ onMounted(load);
 .password-field input {
   padding-right: 36px;
 }
+.password-field input::placeholder { color: var(--text-3); opacity: 1; }
 .password-toggle {
   position: absolute;
   top: 50%;

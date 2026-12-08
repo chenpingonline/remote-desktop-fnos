@@ -2,17 +2,18 @@
 package rdpcert
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
-	"crypto/tls"
 	"crypto/x509"
-	"encoding/binary"
 	"encoding/hex"
+	"encoding/pem"
 	"errors"
 	"fmt"
-	"io"
-	"net"
+	"strconv"
 	"time"
+
+	"remote-desktop/internal/guac"
 )
 
 type Info struct {
@@ -26,60 +27,66 @@ type Info struct {
 	CanTrust     bool      `json:"canTrust"`
 }
 
-func Probe(ctx context.Context, host string, port int, roots *x509.CertPool) (Info, error) {
-	var info Info
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+// Probe uses the private guacd socket. No account or password is included.
+func Probe(ctx context.Context, engine, host string, port int, roots *x509.CertPool) (Info, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort(host, fmt.Sprint(port)))
+	conn, err := guac.DialContext(ctx, engine)
 	if err != nil {
-		return info, fmt.Errorf("目标 TCP 端口不可达")
+		return Info{}, fmt.Errorf("无法连接远程桌面引擎")
 	}
 	defer conn.Close()
 	deadline, _ := ctx.Deadline()
 	conn.SetDeadline(deadline)
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
-	// X.224 requests TLS + NLA. Contains no username, password or routing cookie.
-	request := []byte{3, 0, 0, 19, 14, 224, 0, 0, 0, 0, 0, 1, 0, 8, 0, 3, 0, 0, 0}
-	if _, err = conn.Write(request); err != nil {
-		return info, fmt.Errorf("无法发送 RDP 协商请求")
+	params := map[string]string{"hostname": host, "port": strconv.Itoa(port), "security": "any", "cert-fingerprints": "inspect-only", "disable-audio": "true"}
+	decoder, err := guac.Handshake(conn, "rdp", params, 800, 600, 96, "UTC")
+	if err != nil {
+		return Info{}, fmt.Errorf("无法启动 RDP 安全检查")
 	}
-	head := make([]byte, 4)
-	if _, err = io.ReadFull(conn, head); err != nil {
-		return info, fmt.Errorf("目标未返回 RDP 协商响应")
+	reply, err := decoder.Read()
+	if err != nil || len(reply) != 2 || reply[0] != "rdp-probe" || reply[1] == "failed" {
+		return Info{}, fmt.Errorf("FreeRDP 未能完成安全协商，请检查目标地址、端口和远程桌面配置")
 	}
-	size := int(binary.BigEndian.Uint16(head[2:]))
-	if head[0] != 3 || head[1] != 0 || size < 11 || size > 4096 {
-		return info, fmt.Errorf("目标返回了无效的 RDP 响应，请检查地址和端口")
+	if reply[1] == LegacyRDP {
+		return Info{Verification: LegacyRDP}, nil
 	}
-	packet := make([]byte, size)
-	copy(packet, head)
-	if _, err = io.ReadFull(conn, packet[4:]); err != nil {
-		return info, fmt.Errorf("RDP 协商响应不完整")
+	return inspectChain([]byte(reply[1]), host, roots)
+}
+
+const LegacyRDP = "legacy-rdp"
+
+func inspectChain(chain []byte, host string, roots *x509.CertPool) (Info, error) {
+	if len(chain) > 262144 {
+		return Info{}, fmt.Errorf("目标证书链过长")
 	}
-	if size != 19 || packet[5] != 208 || packet[11] != 2 || binary.LittleEndian.Uint16(packet[13:15]) != 8 || binary.LittleEndian.Uint32(packet[15:19]) != 2 {
-		return info, fmt.Errorf("目标未选择 NLA，请检查 Windows 远程桌面安全设置")
+	var leaf *x509.Certificate
+	intermediates := x509.NewCertPool()
+	for len(bytes.TrimSpace(chain)) > 0 {
+		block, rest := pem.Decode(chain)
+		if block == nil || block.Type != "CERTIFICATE" {
+			return Info{}, fmt.Errorf("目标证书格式无效")
+		}
+		cert, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return Info{}, fmt.Errorf("无法读取目标证书")
+		}
+		if leaf == nil {
+			leaf = cert
+		} else {
+			intermediates.AddCert(cert)
+		}
+		chain = rest
 	}
-	// Inspect only. Verification is performed below with the system/package roots;
-	// no CredSSP or other login data is sent on this connection.
-	secure := tls.Client(conn, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, InsecureSkipVerify: true})
-	if err = secure.HandshakeContext(ctx); err != nil {
-		return info, fmt.Errorf("RDP TLS 握手失败，请检查目标证书或 TLS 配置")
+	if leaf == nil {
+		return Info{}, fmt.Errorf("引擎未返回目标证书")
 	}
-	state := secure.ConnectionState()
-	if len(state.PeerCertificates) == 0 {
-		return info, fmt.Errorf("目标没有提供证书")
-	}
-	leaf := state.PeerCertificates[0]
 	hash := sha256.Sum256(leaf.Raw)
-	info = Info{Fingerprint: hex.EncodeToString(hash[:]), Subject: bounded(leaf.Subject.String()), Issuer: bounded(leaf.Issuer.String()), NotBefore: leaf.NotBefore, NotAfter: leaf.NotAfter, Verification: "unknown_authority"}
+	info := Info{Fingerprint: hex.EncodeToString(hash[:]), Subject: bounded(leaf.Subject.String()), Issuer: bounded(leaf.Issuer.String()), NotBefore: leaf.NotBefore, NotAfter: leaf.NotAfter, Verification: "unknown_authority"}
 	now := time.Now()
 	info.CanTrust = !now.Before(leaf.NotBefore) && now.Before(leaf.NotAfter)
-	intermediates := x509.NewCertPool()
-	for _, cert := range state.PeerCertificates[1:] {
-		intermediates.AddCert(cert)
-	}
-	_, err = leaf.Verify(x509.VerifyOptions{DNSName: host, Roots: roots, Intermediates: intermediates, CurrentTime: now})
+	_, err := leaf.Verify(x509.VerifyOptions{DNSName: host, Roots: roots, Intermediates: intermediates, CurrentTime: now})
 	if err == nil {
 		info.Verified = true
 		info.Verification = "valid"

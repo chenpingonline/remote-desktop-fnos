@@ -122,7 +122,11 @@ func Handshake(rw io.ReadWriter, protocol string, params map[string]string, widt
 	if len(args) < 2 || args[0] != "args" {
 		return nil, fmt.Errorf("expected args")
 	}
-	for _, p := range [][]string{{"size", strconv.Itoa(width), strconv.Itoa(height), strconv.Itoa(dpi)}, {"audio"}, {"video"}, {"image", "image/png", "image/jpeg"}, {"timezone", timezone}} {
+	audio := []string{"audio"}
+	if protocol == "rdp" && params["disable-audio"] == "false" {
+		audio = append(audio, "audio/L16", "audio/L8")
+	}
+	for _, p := range [][]string{{"size", strconv.Itoa(width), strconv.Itoa(height), strconv.Itoa(dpi)}, audio, {"video"}, {"image", "image/png", "image/jpeg"}, {"timezone", timezone}} {
 		if e = send(p...); e != nil {
 			return nil, e
 		}

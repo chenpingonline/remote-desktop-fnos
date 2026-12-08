@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Loopback-only simulated guacd. Does not exercise RDP/VNC or native libraries."""
-import socket,threading,time,base64,json,pathlib,http.server
+import ssl,socket,threading,time,base64,json,pathlib,http.server
 # Test controls pause actual protocol milestones, without driving UI timers.
 handshake_gate=threading.Event();handshake_gate.set()
 frame_gate=threading.Event();frame_gate.set()
@@ -45,8 +45,21 @@ def client(c):
   def send(*parts):c.sendall(enc(*parts).encode())
   selected=read(f)
   assert selected in (['select','rdp'],['select','vnc'])
-  send('args','VERSION_1_5_0','hostname','port')
-  for _ in range(6):read(f)
+  send('args','VERSION_1_5_0','hostname','port','cert-fingerprints')
+  for _ in range(5):read(f)
+  args=read(f)
+  if args[-1]=='inspect-only':
+   send('ready','simulated-probe')
+   if args[2:4]!=['127.0.0.1','3390']:return
+   with socket.create_connection(('127.0.0.1',3390),timeout=3) as target:
+    target.sendall(bytes.fromhex('030000130ee000000000000100080003000000'))
+    if target.makefile('rb').read(19)!=bytes.fromhex('030000130ed000000000000200080002000000'):return
+    context=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.check_hostname=False
+    context.verify_mode=ssl.CERT_NONE
+    with context.wrap_socket(target) as secure:
+     send('rdp-probe',ssl.DER_cert_to_PEM_cert(secure.getpeercert(binary_form=True)))
+   return
   if not handshake_gate.wait(30):return
   send('ready','simulated-only')
   if not frame_gate.wait(30):return

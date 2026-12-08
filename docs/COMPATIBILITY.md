@@ -12,11 +12,13 @@
 | guacd / JS | Apache Guacamole 1.6.0，官方源码 SHA-256 固定 |
 | FreeRDP / LibVNCClient / 其他库 | 0.1.47：FreeRDP/WinPR 3.33.1；完整版本见包内 dependencies.tsv。x86 原生证书、加密、通道及干净容器插件检查通过；目标 fnOS ABI 与真实远端连接待验 |
 | fnOS / 网关 / 安装生命周期 | fnOS 1.2.1010 x86 已通过 0.1.2 原位升级和启停回归；网关页面、WSS、最低版本及完整恢复矩阵仍待验证 |
-| Windows RDP / NLA / 证书 | 待真实设备验证；支持应用内证书检查、显式指纹信任与撤销；真实 Windows 登录待验 |
+| Windows RDP / 安全协商 | FreeRDP 自动选择模式。测试桌面覆盖 NLA、仅 TLS 和经单次确认的传统 RDP。传统 RDP 提供 X.509 证书时仍校验指纹。Win7 实机待验。 |
+| XRDP 传统 RDP 模式 | XRDP 0.9.21.1 和 0.10.1 强制使用传统 RDP 加密时，服务端报告 MAC 校验错误，未能显示桌面。仅 TLS 的 XRDP 和传统 RDP 模式的 FreeRDP Shadow 测试桌面均已连通。 |
 | macOS VNC 密码 | 待实机验证；ARD 账号认证不开放 |
 | 中文输入 / emoji / 双向文本剪贴板 | 编解码与浏览器面板实现；真实协议兼容性待测 |
 | Safari / iframe 全屏与剪贴板 | 待手测；无自动剪贴板同步 |
-| 文件、音频、共享、多屏、ARM64 | 未开放 |
+| RDP 声音输出 | 已在隔离的 XRDP 会话中验证 Chrome 播放测试音，Windows 真机待验 |
+| 文件、共享、多屏、ARM64 | 未开放 |
 
 ## 按此顺序手测
 

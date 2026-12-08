@@ -54,7 +54,7 @@ func (a *App) inspectCertificate(ctx context.Context, c Connection) (rdpcert.Inf
 	if a.cfg.CertificateProbe != nil {
 		return a.cfg.CertificateProbe(ctx, c)
 	}
-	return rdpcert.Probe(ctx, c.Host, c.Port, a.certificateRoots)
+	return rdpcert.Probe(ctx, a.cfg.Guacd, c.Host, c.Port, a.certificateRoots)
 }
 func sameTarget(a, b Connection) bool {
 	return strings.EqualFold(a.Host, b.Host) && a.Port == b.Port && a.Version == b.Version && a.Protocol == b.Protocol
@@ -80,6 +80,9 @@ func sameTrust(a, b *certificateTrust) bool {
 	return a.Version == b.Version && a.Certificate.Fingerprint == b.Certificate.Fingerprint && a.Host == b.Host && a.Port == b.Port
 }
 func checkState(check *certificateCheck) string {
+	if check.Certificate.Verification == rdpcert.LegacyRDP {
+		return "legacy"
+	}
 	if !check.Certificate.CanTrust {
 		return "invalid"
 	}
@@ -176,7 +179,7 @@ func (a *App) certificateAPI(w http.ResponseWriter, r *http.Request, u User, id,
 			fail(w, 409, "CONNECTION_CHANGED", "连接已改变，请重新检查证书")
 			return
 		}
-		if len(info.Fingerprint) != 64 {
+		if info.Verification != rdpcert.LegacyRDP && len(info.Fingerprint) != 64 {
 			fail(w, 502, "CERTIFICATE_PROBE_FAILED", "无法取得有效的证书指纹")
 			return
 		}
@@ -193,7 +196,7 @@ func (a *App) certificateAPI(w http.ResponseWriter, r *http.Request, u User, id,
 		respond(w, 200, map[string]any{"status": state, "certificate": info, "previous": check.Previous, "check": token, "expiresAt": check.Expires})
 		return
 	}
-	if action == "trust" {
+	if action == "trust" || action == "confirm-legacy" {
 		var in struct {
 			Check string `json:"check"`
 		}
@@ -205,10 +208,6 @@ func (a *App) certificateAPI(w http.ResponseWriter, r *http.Request, u User, id,
 			fail(w, 409, "CERTIFICATE_CHECK_EXPIRED", "证书确认信息已失效，请重新检查")
 			return
 		}
-		if !check.Certificate.CanTrust || time.Now().Before(check.Certificate.NotBefore) || !time.Now().Before(check.Certificate.NotAfter) {
-			fail(w, 409, "CERTIFICATE_INVALID", "证书已过期或尚未生效，请先更新远端证书")
-			return
-		}
 		current, err := a.trust(c, u.UID)
 		if err != nil {
 			fail(w, 500, "STORE_ERROR", "读取证书信任失败")
@@ -216,6 +215,20 @@ func (a *App) certificateAPI(w http.ResponseWriter, r *http.Request, u User, id,
 		}
 		if !sameTrust(current, check.Previous) {
 			fail(w, 409, "TRUST_CHANGED", "信任记录已改变，请重新检查证书")
+			return
+		}
+		if action == "confirm-legacy" {
+			if check.Certificate.Verification != rdpcert.LegacyRDP {
+				fail(w, 409, "CERTIFICATE_CHECK_REQUIRED", "请按证书检查结果确认连接")
+				return
+			}
+			check.Ready, check.Confirmed = true, true
+			a.audit(u.UID, "RDP_LEGACY_CONFIRMED", c.ID)
+			respond(w, 200, map[string]string{"check": in.Check})
+			return
+		}
+		if !check.Certificate.CanTrust || time.Now().Before(check.Certificate.NotBefore) || !time.Now().Before(check.Certificate.NotAfter) {
+			fail(w, 409, "CERTIFICATE_INVALID", "证书已过期或尚未生效，请先更新远端证书")
 			return
 		}
 		version := 1
@@ -250,26 +263,26 @@ func (a *App) certificateAPI(w http.ResponseWriter, r *http.Request, u User, id,
 	}
 	http.NotFound(w, r)
 }
-func (a *App) consumeCertificateCheck(token string, c Connection, u User, r *http.Request) (string, error) {
+func (a *App) consumeCertificateCheck(token string, c Connection, u User, r *http.Request) (rdpcert.Info, error) {
 	a.expireCertificateChecks()
 	key := sha256.Sum256([]byte(token))
 	check := a.certificateChecks[key]
 	origin, _ := browserOrigin(r)
 	if check == nil || check.Owner != u.UID || check.Origin != origin || !sameTarget(check.Connection, c) || !check.Ready || time.Now().After(check.Expires) {
-		return "", fmt.Errorf("请重新检查并确认远端证书")
+		return rdpcert.Info{}, fmt.Errorf("请重新检查并确认远端证书")
 	}
 	current, err := a.trust(c, u.UID)
 	if err != nil {
-		return "", fmt.Errorf("无法读取证书信任，请稍后重试")
+		return rdpcert.Info{}, fmt.Errorf("无法读取证书信任，请稍后重试")
 	}
 	if !sameTrust(current, check.Previous) {
-		return "", fmt.Errorf("证书信任已改变，请重新检查")
+		return rdpcert.Info{}, fmt.Errorf("证书信任已改变，请重新检查")
 	}
-	if time.Now().Before(check.Certificate.NotBefore) || !time.Now().Before(check.Certificate.NotAfter) {
-		return "", fmt.Errorf("远端证书已过期或尚未生效")
+	if check.Certificate.Verification != rdpcert.LegacyRDP && (time.Now().Before(check.Certificate.NotBefore) || !time.Now().Before(check.Certificate.NotAfter)) {
+		return rdpcert.Info{}, fmt.Errorf("远端证书已过期或尚未生效")
 	}
 	delete(a.certificateChecks, key)
-	return check.Certificate.Fingerprint, nil
+	return check.Certificate, nil
 }
 
 func (a *App) listCertificateTrust(w http.ResponseWriter, r *http.Request, u User) {

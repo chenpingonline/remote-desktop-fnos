@@ -153,7 +153,7 @@ func (a *App) applyRemote(c remoteConfig, persist bool) error {
 		if err != nil {
 			return fmt.Errorf("无法监听端口 %d，请检查端口占用和权限", c.Port)
 		}
-		listener = tls.NewListener(raw, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})
+		listener = newRemoteListener(raw, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})
 		next = &http.Server{ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
 		next.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { a.serveRemote(next, w, r) })
 	}

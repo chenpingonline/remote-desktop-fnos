@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, watch, ref } from "vue";
-import { Check } from "lucide-vue-next";
+import { Check, ChevronRight, CircleHelp } from "lucide-vue-next";
 import { loadWallpaper } from "../display";
 import DeviceIcon from "./DeviceIcon.vue";
 import { deviceIcons } from "../device-icons";
@@ -55,6 +55,7 @@ interface ConnectionFormState {
 const form = reactive<ConnectionFormState>({} as ConnectionFormState);
 const errors = reactive<Record<string, string>>({});
 const busy = ref(false);
+const advancedOpen = ref(false);
 const credentialModes = [
   { value: "prompt", label: "连接时输入" },
   { value: "existing", label: "使用已有" },
@@ -129,6 +130,7 @@ function blankForm(): ConnectionFormState {
 }
 
 function resetForm() {
+  advancedOpen.value = Boolean(props.connection?.settings?.rdpLegacyTextEncoding);
   Object.keys(errors).forEach((key) => delete errors[key]);
   clearLogin();
   authMode.value = "prompt";
@@ -403,9 +405,24 @@ async function submit() {
         </el-form-item>
       </div>
 
-      <details v-if="form.protocol === 'RDP'" :open="Boolean(connection?.settings?.rdpLegacyTextEncoding)">
-        <summary class="cursor-pointer text-sm font-semibold text-ink">高级设置</summary>
-        <div class="mt-3 space-y-2">
+      <div v-if="form.protocol === 'RDP'">
+        <div class="flex items-center gap-1">
+          <button type="button" class="inline-flex items-center gap-1 text-sm font-semibold text-ink"
+            :aria-expanded="advancedOpen" @click="advancedOpen = !advancedOpen">
+            <ChevronRight :size="14" :class="{ 'rotate-90': advancedOpen }" aria-hidden="true" />
+            高级设置
+          </button>
+          <el-popover trigger="click" placement="top-start" :width="248"
+            content="如果在远程桌面的旧软件中复制粘贴文字时出现乱码，可开启「旧式文本兼容」，并按远端软件使用的语言选择编码。简体中文通常选 CP936。">
+            <template #reference>
+              <button type="button" aria-label="高级设置说明"
+                class="inline-flex h-7 w-7 items-center justify-center rounded text-muted hover:text-ink">
+                <CircleHelp :size="16" aria-hidden="true" />
+              </button>
+            </template>
+          </el-popover>
+        </div>
+        <div v-if="advancedOpen" class="mt-3 space-y-2">
           <el-form-item label="旧式文本兼容">
             <el-switch v-model="form.legacyTextEnabled" aria-label="旧式文本兼容" />
           </el-form-item>
@@ -417,7 +434,7 @@ async function submit() {
             </el-select>
           </el-form-item>
         </div>
-      </details>
+      </div>
     </el-form>
 
     <template #footer>

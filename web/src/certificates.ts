@@ -6,6 +6,6 @@ export interface CertificateTrust {
   certificate:CertificateInfo;host:string;port:number;trustedAt:string;version:number;
 }
 export interface CertificateInspection {
-  status:'valid'|'trusted'|'untrusted'|'changed'|'invalid';certificate:CertificateInfo;
+  status:'valid'|'trusted'|'untrusted'|'changed'|'invalid'|'legacy';certificate:CertificateInfo;
   previous:CertificateTrust|null;check:string;expiresAt:string;
 }

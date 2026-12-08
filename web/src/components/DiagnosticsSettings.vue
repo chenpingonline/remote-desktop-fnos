@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { RefreshCw } from "lucide-vue-next";
+import { MessageSquare, RefreshCw } from "lucide-vue-next";
 import { api, ApiError, reasonLabels, reasons } from "../api";
 import { backend, state } from "../stores/app";
 import { toast } from "../stores/ui";
 import { formatDateTime } from "../utils/format";
 
-interface AuditEvent { id: string; action: string; objectId: string; createdAt: string }
+interface AuditEvent { connectionId?: string; id: string; action: string; objectId: string; createdAt: string }
 const fields = [
   { key: "perUserLimit", label: "每人会话上限", max: 8 },
   { key: "totalLimit", label: "全局会话上限", max: 16 },
@@ -82,6 +82,7 @@ const actions: Record<string,string> = {
   SAVE_credentials: "保存凭据", DELETE_credentials: "删除凭据",
   SAVE_groups: "保存分组", DELETE_groups: "删除分组",
   UPDATE_LIMITS: "修改会话限制", UPDATE_REMOTE_LOGIN: "修改远程登录设置",
+  RDP_LEGACY_CONFIRMED: "已确认本次旧式 RDP 连接",
   CERTIFICATE_TRUST_SAVED: "信任桌面证书", CERTIFICATE_TRUST_REVOKED: "撤销证书信任",
   WAKE_FAILED: "唤醒包发送失败", WAKE_SENT: "已发送唤醒包",
 };
@@ -94,7 +95,7 @@ function detail(e: AuditEvent) {
   return reasons[code(e)] || "请检查连接配置后重试。";
 }
 function target(e: AuditEvent) {
-  if (e.action.startsWith("SESSION_")) return state.sessions.find(s => s.id === e.objectId)?.connectionName;
+  if (e.action.startsWith("SESSION_")) return e.connectionId ? state.connections.find(c => c.id === e.connectionId)?.name || "已删除的连接" : undefined;
   return state.connections.find(c => c.id === e.objectId)?.name;
 }
 </script>
@@ -106,9 +107,14 @@ function target(e: AuditEvent) {
         <span aria-hidden="true" class="h-2 w-2 rounded-full" :class="checkError || engine === undefined ? 'bg-faint' : engine ? 'bg-success' : 'bg-danger'"></span>
         {{ checkError || engine === undefined ? '桌面引擎状态未知' : engine ? '桌面引擎可连接' : '桌面引擎不可达' }}
       </h2>
-      <el-button :loading="checking" @click="checkEngine">
-        <RefreshCw v-if="!checking" :size="14" class="mr-1" />重新检测
-      </el-button>
+      <div class="ml-auto flex items-center">
+        <a class="el-button" href="https://club.fnnas.com/forum.php?mod=viewthread&amp;tid=78336" target="_blank" rel="noopener noreferrer">
+          <MessageSquare aria-hidden="true" :size="14" class="mr-1" />问题反馈
+        </a>
+        <el-button :loading="checking" @click="checkEngine">
+          <RefreshCw v-if="!checking" :size="14" class="mr-1" />重新检测
+        </el-button>
+      </div>
     </div>
     <p v-if="checkError || engine === false" class="text-ui-13 text-muted">{{ checkError || '请在飞牛应用中心确认远程桌面正在运行，再重新检测。' }}</p>
 

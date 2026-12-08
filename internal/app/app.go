@@ -432,13 +432,17 @@ func (a *App) route(w http.ResponseWriter, r *http.Request, u User, p string) {
 		respond(w, 200, map[string]any{"version": a.cfg.Version, "engineReachable": e == nil, "engineVerified": false, "rdp": "待实机验证", "vnc": "待实机验证（密码或无密码）", "clipboard": "显式文本面板；兼容性待验证", "fileTransfer": false, "audio": false, "perUserLimit": a.limits.PerUser, "totalLimit": a.limits.Total, "idleTimeoutMinutes": a.limits.IdleMinutes, "maxDurationHours": a.limits.MaxHours})
 		return
 	}
+	if p == "/session-summary" && method == "GET" {
+		a.sessionSummary(w, u)
+		return
+	}
 	if p == "/wake-history" && method == "GET" {
 		a.wakeHistoryAPI(w, r, u)
 		return
 	}
 	if p == "/audit-events" && method == "GET" {
 		l, o := page(r)
-		query := "SELECT id,action,object_id,created_at FROM audit_events WHERE owner=?"
+		query := "SELECT id,action,object_id,created_at, coalesce((SELECT json_extract(s.data,'$.connectionId') FROM objects s WHERE audit_events.action GLOB 'SESSION_*' AND s.kind='sessions' AND s.id=audit_events.object_id AND s.owner=audit_events.owner),'') FROM audit_events WHERE owner=?"
 		if r.URL.Query().Get("filter") == "issues" {
 			query += ` AND (action='WAKE_FAILED' OR (action GLOB 'SESSION_*' AND action NOT IN (
                 'SESSION_CREATED','SESSION_USER_CLOSED','SESSION_CANCELLED','SESSION_IDLE_TIMEOUT',
@@ -452,12 +456,12 @@ func (a *App) route(w http.ResponseWriter, r *http.Request, u User, p string) {
 		defer rows.Close()
 		items := []map[string]string{}
 		for rows.Next() {
-			var id, action, obj, at string
-			if err := rows.Scan(&id, &action, &obj, &at); err != nil {
+			var id, action, obj, at, connectionID string
+			if err := rows.Scan(&id, &action, &obj, &at, &connectionID); err != nil {
 				fail(w, 500, "STORE_ERROR", "读取操作记录失败")
 				return
 			}
-			items = append(items, map[string]string{"id": id, "action": action, "objectId": obj, "createdAt": at})
+			items = append(items, map[string]string{"id": id, "action": action, "objectId": obj, "createdAt": at, "connectionId": connectionID})
 		}
 		if err := rows.Err(); err != nil {
 			fail(w, 500, "STORE_ERROR", "读取操作记录失败")
@@ -476,7 +480,7 @@ func (a *App) route(w http.ResponseWriter, r *http.Request, u User, p string) {
 	if len(seg) > 1 {
 		id = seg[1]
 	}
-	if kind == "connections" && len(seg) == 3 && (seg[2] == "certificate" || seg[2] == "trust") {
+	if kind == "connections" && len(seg) == 3 && (seg[2] == "certificate" || seg[2] == "trust" || seg[2] == "confirm-legacy") {
 		a.certificateAPI(w, r, u, id, seg[2])
 		return
 	}
@@ -702,8 +706,8 @@ func (a *App) writeObject(w http.ResponseWriter, r *http.Request, u User, kind, 
 			fail(w, 400, "INVALID_CONNECTION", "请检查名称、目标地址、端口和协议")
 			return
 		}
-		if c.Settings.Security == "" {
-			c.Settings.Security = "nla"
+		if c.Settings.Security == "" || c.Settings.Security == "nla" {
+			c.Settings.Security = "any"
 		}
 		if c.Settings.CertificatePolicy == "" {
 			c.Settings.CertificatePolicy = "verify"
@@ -737,7 +741,7 @@ func (a *App) writeObject(w http.ResponseWriter, r *http.Request, u User, kind, 
 		if c.Settings.AuthMode == "" {
 			c.Settings.AuthMode = "password"
 		}
-		if c.Settings.Security != "nla" || c.Settings.CertificatePolicy != "verify" || (c.Settings.Clipboard != "text" && c.Settings.Clipboard != "disabled") || (c.Settings.AuthMode != "password" && !c.passwordlessVNC()) {
+		if c.Settings.Security != "any" || c.Settings.CertificatePolicy != "verify" || (c.Settings.Clipboard != "text" && c.Settings.Clipboard != "disabled") || (c.Settings.AuthMode != "password" && !c.passwordlessVNC()) {
 			fail(w, 400, "INVALID_SETTINGS", "连接安全设置或认证方式无效")
 			return
 		}

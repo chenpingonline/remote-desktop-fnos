@@ -53,7 +53,7 @@ func TestRenderModeNegotiation(t *testing.T) {
 			if p["force-lossless"] != want || p["disable-gfx"] != want {
 				t.Fatalf("incorrect RDP codec mode %q: %v", mode, p)
 			}
-			if p["disable-copy"] != "true" || p["disable-paste"] != "true" || p["security"] != "nla" {
+			if p["disable-copy"] != "true" || p["disable-paste"] != "true" || p["security"] != "any" {
 				t.Fatal("render mode changed security or clipboard policy")
 			}
 		})

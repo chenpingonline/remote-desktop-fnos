@@ -1,13 +1,47 @@
 #!/usr/bin/env python3
 """Synthetic local RDP TLS certificate rejection; no Windows or real credentials."""
-import os, pathlib, socket, ssl, subprocess, tempfile, threading, time
+import os, pathlib, socket, ssl, struct, subprocess, tempfile, threading, time
+
+def read_tpkt(conn):
+    def take(n):
+        data=bytearray()
+        while len(data)<n:
+            chunk=conn.recv(n-len(data))
+            if not chunk:return b''
+            data.extend(chunk)
+        return bytes(data)
+    head=take(4)
+    if len(head)!=4:return b''
+    return head+take(int.from_bytes(head[2:4], 'big')-4)
+
+def classic_connect_response(der):
+    # Standard MCS Connect-Response with core, network and security blocks.
+    # Version 2 carries the original DER leaf in a classic RDP cert chain.
+    if der:
+        cert=struct.pack('<III',2,1,len(der))+der+bytes(12)
+        security=struct.pack('<IIII',2,3,32,len(cert))+os.urandom(32)+cert
+    else:
+        security=bytes(8)
+    blocks=bytes.fromhex('010c0c000400080003000000030c0800eb030000')+struct.pack('<HH',0x0c02,4+len(security))+security
+    per_length=(0x8000|len(blocks)).to_bytes(2,'big')
+    conference=bytes.fromhex('000500147c00012a14760a01010001c0004d63446e')+per_length+blocks
+    params=bytes.fromhex('0a0100020100301a020116020103020100020101020100020101020300fff8020102')
+    response=params+b'\x04\x82'+len(conference).to_bytes(2,'big')+conference
+    tpdu=bytes.fromhex('02f0807f6682')+len(response).to_bytes(2,'big')+response
+    return struct.pack('>BBH',3,0,4+len(tpdu))+tpdu
+
 with tempfile.TemporaryDirectory() as tmp:
     cert, key = tmp+'/cert.pem', tmp+'/key.pem'
     subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-sha256','-days','1','-subj','/CN=qa.invalid','-keyout',key,'-out',cert],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     listener=socket.socket();listener.bind(('127.0.0.1',0));listener.listen()
     port=listener.getsockname()[1]
     pin_mode=os.environ.get('RD_TEST_PIN_MODE','')
+    inspecting=pin_mode.startswith('probe-')
+    classic_x509=pin_mode in ('probe-classic-x509','pin-classic-x509','changed-classic-x509','allow-to-x509')
+    legacy_peer=classic_x509 or pin_mode in ('probe-rdp','pin-to-rdp','allow-rdp')
+    classic_der=ssl.PEM_cert_to_DER_cert(pathlib.Path(cert).read_text()) if classic_x509 else None
     received_auth=[]
+    requests=[]
     context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);context.load_cert_chain(cert,key)
     def serve():
         while True:
@@ -15,8 +49,23 @@ with tempfile.TemporaryDirectory() as tmp:
                 conn,_=listener.accept();conn.settimeout(5)
                 request=conn.recv(4096)
                 if not request:conn.close();continue
+                requests.append(request)
+                if pin_mode=='probe-broken':
+                    conn.sendall(b'invalid');conn.close();continue
+                if legacy_peer:
+                    conn.sendall(bytes.fromhex('0300000b06d00000123400'))
+                    try:
+                        if read_tpkt(conn):
+                            conn.sendall(classic_connect_response(classic_der))
+                            next_pdu=read_tpkt(conn)
+                            # MCS erect-domain request marks successful identity
+                            # verification. A disconnect PDU does not.
+                            received_auth.append(next_pdu[7:8]==b'\x04')
+                    except OSError:pass
+                    conn.close();continue
                 # TPKT/X.224 connection confirm selecting TLS + CredSSP (HYBRID).
-                conn.sendall(bytes.fromhex('030000130ed000001234000200080002000000'))
+                protocol=1 if pin_mode=='probe-tls' else 2
+                conn.sendall(bytes.fromhex('030000130ed0000012340002000800')+protocol.to_bytes(4,'little'))
                 try:
                     with context.wrap_socket(conn,server_side=True) as secure:
                         received_auth.append(len(secure.recv(4096)))
@@ -68,17 +117,37 @@ with tempfile.TemporaryDirectory() as tmp:
             c.sendall((','.join(str(len(p))+'.'+p for p in parts)+';').encode())
         send('select','rdp');args=read();assert args[0]=='args'
         for instruction in [('size','800','600','96'),('audio',),('video',),('image','image/png'),('timezone','UTC')]:send(*instruction)
-        params={'hostname':'127.0.0.1','port':str(port),'username':'synthetic-user','password':'synthetic-password','security':'nla','ignore-cert':'false','disable-audio':'true'}
+        params={'hostname':'127.0.0.1','port':str(port),'username':'synthetic-user','password':'synthetic-password','security':'any','ignore-cert':'false','disable-audio':'true'}
         if pin_mode in ('correct','changed','trusted-mismatch'):
             params['cert-fingerprints']='sha256:'+('0'*64 if pin_mode=='trusted-mismatch' else session_fingerprint)
+        if inspecting:
+            params.pop('username');params.pop('password')
+            params['cert-fingerprints']='inspect-only'
+        if pin_mode in ('pin-to-rdp','pin-classic-x509'):params['cert-fingerprints']='sha256:'+session_fingerprint
+        if pin_mode=='changed-classic-x509':params['cert-fingerprints']='sha256:'+'0'*64
+        if pin_mode in ('allow-rdp','allow-to-tls','allow-to-x509'):params['cert-fingerprints']='allow-legacy-once'
         send('connect',*(params.get(a,'') for a in args[1:]))
-        error=None
+        error=None;probe=None
         for _ in range(100):
-            message=read()
+            try:message=read()
+            except (EOFError,ConnectionResetError):break
+            if message[0]=='rdp-probe':probe=message[1];break
             if message[0]=='error':error=message;break
         time.sleep(.3)
         data=b''.join(logs)
-        if pin_mode=='correct':
+        if inspecting:
+            assert requests and all(b'mstshash=' not in packet for packet in requests)
+            if pin_mode=='probe-broken':assert probe=='failed'
+            elif legacy_peer and not classic_x509:assert probe=='legacy-rdp',probe
+            else:
+                assert probe and ssl.PEM_cert_to_DER_cert(probe.split('-----END CERTIFICATE-----')[0]+'-----END CERTIFICATE-----')==ssl.PEM_cert_to_DER_cert(pathlib.Path(cert).read_text())
+                assert not any(received_auth),'probe sent application data over TLS'
+            print('Engine inspection passed: '+pin_mode)
+        elif pin_mode in ('pin-to-rdp','allow-rdp','allow-to-tls','pin-classic-x509','changed-classic-x509','allow-to-x509'):
+            assert requests
+            assert bool(any(received_auth))==(pin_mode in ('allow-rdp','pin-classic-x509')),(pin_mode,received_auth)
+            print('Session authorization passed: '+pin_mode)
+        elif pin_mode=='correct':
             assert b'Certificate validation failed' not in data
             assert any(received_auth), 'matching pin did not reach NLA negotiation'
             print('Matching host/port/SHA256: certificate accepted and synthetic NLA negotiation reached')

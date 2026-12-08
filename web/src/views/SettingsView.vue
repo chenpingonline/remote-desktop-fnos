@@ -430,7 +430,7 @@ onMounted(() => {
           <p class="mb-5 text-xs leading-6 text-muted">
             使用 NAS
             登录身份隔离每位用户的连接与凭据。账号、域和密码由后端加密保存。用户名和域可查看及修改，密码不回显。RDP
-            使用 NLA 与证书校验。
+            自动协商安全模式。
           </p>
           <div class="mb-3 flex items-center justify-between">
             <h2 class="text-sm font-bold">证书信任</h2>

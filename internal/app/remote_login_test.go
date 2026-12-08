@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -228,6 +229,61 @@ func TestAuthenticatedRemoteListener(t *testing.T) {
 	config["enabled"] = false
 	object(t, adminRemote(t, a, config))
 	assertClosed()
+}
+
+func TestRemoteHTTPAndTLSProxy(t *testing.T) {
+	a := testApp(t)
+	port := freeRemotePort(t)
+	object(t, adminRemote(t, a, map[string]any{"enabled": true, "port": port, "version": 1, "username": "test", "password": "remote-test-password"}))
+	upstream, err := url.Parse("http://127.0.0.1:" + strconv.Itoa(port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httptest.NewTLSServer(&httputil.ReverseProxy{Rewrite: func(req *httputil.ProxyRequest) {
+		req.SetURL(upstream)
+		req.Out.Host = req.In.Host
+		req.SetXForwarded()
+	}})
+	defer proxy.Close()
+	for _, base := range []string{upstream.String(), proxy.URL} {
+		t.Run(base, func(t *testing.T) {
+			client := &http.Client{Transport: proxy.Client().Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+			form := url.Values{"username": {"test"}, "password": {"remote-test-password"}}
+			req, err := http.NewRequest("POST", base+remoteLoginPath, strings.NewReader(form.Encode()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			req.Header.Set("Origin", base)
+			res, err := client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res.Body.Close()
+			secure := base == proxy.URL
+			cookies := res.Cookies()
+			if res.StatusCode != 303 || len(cookies) != 1 || cookies[0].Secure != secure || (cookies[0].Name == remoteCookie) != secure {
+				t.Fatalf("unexpected sign-in result: %d", res.StatusCode)
+			}
+			req, err = http.NewRequest("GET", base+Prefix+"/api/v1/me", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("X-Remote-Desktop-Origin", base)
+			req.AddCookie(cookies[0])
+			res, err = client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer res.Body.Close()
+			var user User
+			if err = json.NewDecoder(res.Body).Decode(&user); err != nil || user.CSRF == "" || res.StatusCode != 200 {
+				t.Fatalf("invalid workspace response %d: %v", res.StatusCode, err)
+			}
+			ws := openRemoteTestTunnel(t, client, base, cookies[0], user.CSRF)
+			ws.CloseNow()
+		})
+	}
 }
 
 // Exercise the same cookie, origin, CSRF and ticket sequence as the web client.
