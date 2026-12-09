@@ -54,6 +54,8 @@ const displayRequests: { width: number; height: number; time: number }[] = [];
 (window as any).__displayRequests = displayRequests;
 const mouseRequests: string[][] = [];
 (window as any).__mouseRequests = mouseRequests;
+const keyRequests: string[][] = [];
+(window as any).__keyRequests = keyRequests;
 function renderFrame(width: number, height: number) {
   // Exercise the real PNG decode and Guacamole canvas path with text, corners,
   // and alternating physical-pixel lines, rather than only a flat rectangle.
@@ -101,6 +103,7 @@ const NativeSocket = window.WebSocket;
   push(data: string) { this.onmessage?.({ data }); }
   send(raw: string) {
     this.parser.oninstruction = (op: string, args: string[]) => {
+      if (op === 'key') keyRequests.push(args);
       if (op === '' && args[0] === 'ping') {
         setTimeout(() => this.push(encode('', ...args)), 0);
       } else if (op === 'size') {

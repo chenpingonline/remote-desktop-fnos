@@ -7,7 +7,7 @@ import { sendClipboard, receiveClipboard, copyTextWithEvent } from "./clipboard"
 import { beginFileOffer, clearFileOffer, finishFileOffer, fileClipboardMime, fileOffer } from "./file-clipboard";
 import type { ClipboardChanges } from "./stores/app";
 import { api, states, reasons, readCopiedSelection } from "./api";
-import { Maximize, Unplug, Send, Monitor, SlidersHorizontal, X, Settings, Clipboard } from "lucide-vue-next";
+import { Maximize, Unplug, Send, Monitor, SlidersHorizontal, X, Settings, Clipboard, Keyboard } from "lucide-vue-next";
 const props = defineProps<{
     sessionId: string;
     name: string;
@@ -244,11 +244,95 @@ const canvas = ref<HTMLElement>(),
   initialClipboardInfo = (props.fileClipboard ? "在一个 RDP 会话复制文件，切换到另一个会话粘贴" : "已启用文字双向同步");
 const clipboardInfo = ref(initialClipboardInfo);
 const clipboardAttention = ref(false);
+const mobileKeyboardInput = ref<HTMLTextAreaElement>();
+const mobileKeyboardFocused = ref(false);
+let keyboardViewport: Resolution | undefined;
+let keyboardRestoreTimer: ReturnType<typeof setTimeout> | undefined;
+const mobileInputMarker = "\u200b";
+let mobileComposing = false;
+let committedComposition = "";
+let compositionTimer: ReturnType<typeof setTimeout> | undefined;
+
+function resetMobileInput() {
+  // A character before the caret lets soft keyboards send Backspace even with no local text.
+  const field = mobileKeyboardInput.value;
+  if (!field) return;
+  field.value = mobileInputMarker;
+  field.setSelectionRange(field.value.length, field.value.length);
+}
+function openMobileKeyboard() {
+  if (status.value !== "已连接" || props.active === false) return;
+  settingsOpen.value = false;
+  clipboardOpen.value = false;
+  keyboardViewport ??= viewportSize();
+  // Keep focus inside the tap handler so iOS can show its software keyboard.
+  resetMobileInput();
+  mobileKeyboardInput.value?.focus({ preventScroll: true });
+}
+function focusMobileKeyboard() {
+  clearTimeout(keyboardRestoreTimer);
+  keyboardViewport ??= viewportSize();
+  mobileKeyboardFocused.value = true;
+}
+function blurMobileKeyboard() {
+  mobileKeyboardFocused.value = false;
+  resetMobileComposition();
+  // The host may finish restoring its height after the input has lost focus.
+  viewportSize();
+  if (!keyboardViewport) return;
+  keyboardRestoreTimer = setTimeout(() => {
+    keyboardViewport = undefined;
+    updateViewport();
+  }, 500);
+}
+function resetMobileComposition() {
+  mobileComposing = false;
+  committedComposition = "";
+  clearTimeout(compositionTimer);
+}
+function sendMobileKey(key: number) {
+  if (!closed && connected && props.active !== false && status.value === "已连接" && mobileKeyboardFocused.value) {
+    sendKeyboardKey(true, key);
+    sendKeyboardKey(false, key);
+  }
+}
+function sendMobileText(value: string) {
+  for (const char of value.replace(/\r\n?/g, "\n")) {
+    const codePoint = char.codePointAt(0)!;
+    const key = char === "\n" ? 0xff0d : char === "\t" ? 0xff09 : codePoint <= 0xff ? codePoint : 0x01000000 | codePoint;
+    sendMobileKey(key);
+  }
+}
+function commitMobileComposition(event: CompositionEvent) {
+  mobileComposing = false;
+  sendMobileText(event.data);
+  // Some browsers follow compositionend with another input carrying the same text.
+  committedComposition = event.data;
+  clearTimeout(compositionTimer);
+  compositionTimer = setTimeout(() => { committedComposition = ""; }, 0);
+  resetMobileInput();
+}
+function receiveMobileInput(event: InputEvent) {
+  if (mobileComposing || event.isComposing) return;
+  if (event.inputType === "deleteContentBackward") sendMobileKey(0xff08);
+  else if (event.inputType === "deleteContentForward") sendMobileKey(0xffff);
+  else if (event.inputType === "insertLineBreak" || event.inputType === "insertParagraph") sendMobileKey(0xff0d);
+  else if (event.inputType.startsWith("insert")) {
+    const value = event.data ?? mobileKeyboardInput.value?.value.replace(/^\u200b/, "") ?? "";
+    if (!committedComposition || value !== committedComposition) sendMobileText(value);
+  }
+  committedComposition = "";
+  resetMobileInput();
+}
+watch([status, () => props.active], ([connectionStatus, active]) => {
+  if (connectionStatus !== "已连接" || active === false) mobileKeyboardInput.value?.blur();
+});
 function setClipboardInfo(message: string, attention = false) {
   clipboardInfo.value = message;
   clipboardAttention.value = attention;
 }
 watch(status, (value) => emit("status-change", value), { immediate: true });
+type Resolution = { width: number; height: number };
 let client: any,
   tunnel: any,
   keyboard: any,
@@ -271,13 +355,26 @@ function release() {
   for (const mapped of new Set(heldModifiers.values())) client?.sendKeyEvent(0, mapped);
   heldModifiers.clear();
 }
+function viewportSize(): Resolution | undefined {
+  const width = canvas.value?.clientWidth ?? 0;
+  const height = canvas.value?.clientHeight ?? 0;
+  if (!width || !height) return; // Inactive tabs have no usable viewport.
+  const size = { width, height };
+  if (!keyboardViewport) return size;
+
+  // A soft keyboard can shrink the canvas in a WebView. Keep the image and
+  // RDP negotiation at the original size while the shorter canvas clips it.
+  if (width === keyboardViewport.width && height < keyboardViewport.height) return keyboardViewport;
+  keyboardViewport = mobileKeyboardFocused.value ? size : undefined;
+  return size;
+}
 function fit() {
   if (!client || !canvas.value) return;
   const d = client.getDisplay();
   if (!d.getWidth() || !d.getHeight()) return;
-  const width = canvas.value.clientWidth, height = canvas.value.clientHeight;
-  if (!width || !height) return; // Inactive tabs have no usable viewport.
-  if (!surface.value) return;
+  const size = viewportSize();
+  if (!size || !surface.value) return;
+  const { width, height } = size;
   renderedScale = displayTransform(width, height, d.getWidth(), d.getHeight(), zoom.value);
   // Own the scaled layout bounds. A CSS transform alone leaves the unscaled
   // Guacamole descendants contributing to scrollable overflow.
@@ -340,10 +437,10 @@ function updateViewport() {
     return;
   }
   resizeTimer = setTimeout(() => {
-    if (closed || !connected || !canvas.value) return;
-    const { clientWidth: width, clientHeight: height } = canvas.value;
-    if (!width || !height) return;
-    queuedSize = performanceDisplay(width, height, initialContentScale, resolutionMode.value, initialRenderMode);
+    if (closed || !connected) return;
+    const size = viewportSize();
+    if (!size) return;
+    queuedSize = performanceDisplay(size.width, size.height, initialContentScale, resolutionMode.value, initialRenderMode);
     requestRemoteSize();
   }, 600);
 }
@@ -857,15 +954,41 @@ onMounted(async () => {
       return false;
     };
     keyboard.onkeyup = (k: number) => sendKeyboardKey(false, k);
-    const mouse = new Guacamole.Mouse(el);
-    mouse.onEach(["mousedown", "mouseup", "mousemove"], (e: any) => {
-      if (status.value === "已连接") {
-        canvas.value?.focus();
-        const remote = new Guacamole.Mouse.State(e.state);
-        remote.x /= renderedScale.x;
-        remote.y /= renderedScale.y;
+    type TouchTap = { x: number; y: number; time: number };
+    let lastTouchTap: TouchTap | undefined;
+    let snappedTouchTap: TouchTap | undefined;
+    const pointerEvents = ["mousedown", "mouseup", "mousemove"];
+    const sendPointer = (state: any, position = state) => {
+      if (!closed && status.value === "已连接") {
+        if (!mobileKeyboardFocused.value) canvas.value?.focus();
+        const remote = new Guacamole.Mouse.State(state);
+        remote.x = position.x / renderedScale.x;
+        remote.y = position.y / renderedScale.y;
         client.sendMouseState(remote);
       }
+    };
+    const mouse = new Guacamole.Mouse(el);
+    mouse.onEach(pointerEvents, (e: any) => {
+      if (e.type === "mousedown") lastTouchTap = undefined;
+      sendPointer(e.state);
+    });
+    const touchscreen = new Guacamole.Mouse.Touchscreen(el);
+    touchscreen.onEach(pointerEvents, (e: any) => {
+      const { x, y, left, right } = e.state;
+      const now = performance.now();
+      // Measure finger drift in CSS pixels so remote resolution and DPR do not affect it.
+      const nearbyTap = lastTouchTap && now - lastTouchTap.time <= 300 &&
+        Math.hypot(x - lastTouchTap.x, y - lastTouchTap.y) <= 8 ? lastTouchTap : undefined;
+      if (e.type === "mousedown") {
+        snappedTouchTap = left && !right ? nearbyTap : undefined;
+        lastTouchTap = left && !right && !snappedTouchTap ? { x, y, time: now } : undefined;
+      } else if (e.type === "mousemove" && left) {
+        // Guacamole holds the first click during the second touch to allow dragging.
+        if (nearbyTap) return;
+        lastTouchTap = snappedTouchTap = undefined;
+      }
+      sendPointer(e.state, snappedTouchTap ?? nearbyTap);
+      if (e.type === "mouseup") snappedTouchTap = undefined;
     });
     observer = new ResizeObserver(updateViewport);
     observer.observe(canvas.value!);
@@ -912,6 +1035,8 @@ onMounted(async () => {
 });
 onBeforeUnmount(() => {
   closed = true;
+  clearTimeout(keyboardRestoreTimer);
+  resetMobileComposition();
   stopFiles();
   clearTimeout(toolsTimer);
   clearTimeout(fadeTimer);
@@ -947,6 +1072,10 @@ onBeforeUnmount(() => {
         <div class="desktop-actions">
           <button ref="settingsButton" aria-label="会话设置" title="会话设置" :class="{ 'session-settings-active': settingsOpen }" :aria-expanded="settingsOpen" @click="toggleSettings"><Settings :size="16" aria-hidden="true"/><span v-if="!toolbarTarget">会话设置</span></button>
           <button v-if="clipboard || fileClipboard" ref="clipboardButton" aria-label="剪贴板" :class="{ 'session-settings-active': clipboardOpen }" :title="'剪贴板 · ' + clipboardInfo" :aria-description="clipboardInfo" :aria-expanded="clipboardOpen" :aria-controls="clipboardId + '-panel'" @click="toggleClipboard"><Clipboard :size="16"/><span v-if="!toolbarTarget" class="secondary-label">剪贴板</span><span v-if="clipboardAttention" class="clipboard-attention" aria-hidden="true"/></button>
+          <button type="button" class="mobile-keyboard-button" :class="{ 'session-settings-active': mobileKeyboardFocused }"
+            :disabled="status !== '已连接'" title="打开本机键盘" @click="openMobileKeyboard">
+            <Keyboard :size="16" aria-hidden="true"/><span>键盘</span>
+          </button>
           <button v-if="!toolbarTarget" aria-label="全屏" @click="fullscreen"><Maximize :size="16"/></button>
           <button v-if="!toolbarTarget" aria-label="断开" @click="disconnect"><Unplug :size="16"/><span class="secondary-label">断开</span></button>
           <button v-if="!toolbarTarget && ['已断开', '连接失败', '已中断'].includes(status)" @click="emit('reconnect')">重新连接</button>
@@ -1033,12 +1162,18 @@ onBeforeUnmount(() => {
       class="remote-canvas"
       :class="{ 'remote-canvas-fit': zoom === 'fit' || zoom === 'fill' }"
       aria-label="远程桌面画布"
-      @pointerdown="stopKeyboardInput(); operateDesktop()"
+      @pointerdown="mobileKeyboardFocused && $event.pointerType === 'touch' && $event.preventDefault(); stopKeyboardInput(); operateDesktop()"
       @blur="leaveCanvas"
       @focus="syncLocalClipboard"
       @keydown.capture="clipboardShortcut"
       @paste.capture="pasteText"
     ><div ref="surface" class="remote-surface" /></div>
+    <textarea ref="mobileKeyboardInput" class="mobile-keyboard-input" tabindex="-1"
+      aria-label="远程键盘输入" inputmode="text" enterkeyhint="enter" autocomplete="off"
+      autocapitalize="off" autocorrect="off" spellcheck="false"
+      @focus="focusMobileKeyboard" @blur="blurMobileKeyboard"
+      @input="receiveMobileInput" @compositionstart="mobileComposing = true" @compositionend="commitMobileComposition"
+      @keydown.esc.prevent.stop="mobileKeyboardInput?.blur()" />
     <section v-if="clipboardOpen" :id="clipboardId + '-panel'" class="clipboard" role="dialog" :aria-labelledby="clipboardId + '-title'" aria-modal="false" @keydown.esc.stop.prevent="closeClipboard">
       <div class="clipboard-heading">
         <h2 :id="clipboardId + '-title'">{{ fileClipboard ? '剪贴板' : '文本剪贴板' }}</h2>

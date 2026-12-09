@@ -817,6 +817,19 @@
 .native-desktop .remote-canvas-fit {
   overflow: hidden;
 }
+.native-desktop .mobile-keyboard-input {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+  font-size: 16px;
+}
 .native-desktop .remote-surface {
   position: relative;
   flex-shrink: 0;
@@ -1316,6 +1329,11 @@
 }
 
 /* Let session settings grow into the available desktop space. */
+.native-desktop.remote-compact .integrated-tools .desktop-actions > .mobile-keyboard-button {
+  width: auto;
+  padding-inline: 7px;
+  white-space: nowrap;
+}
 .native-desktop .session-settings { display: flex; flex-direction: column; max-height: calc(100dvh - 100px); }
 .native-desktop .session-settings-heading { padding: 4px 12px; }
 .native-desktop .session-settings-heading h2 { font-size: 14px; font-weight: 650; line-height: 20px; }
