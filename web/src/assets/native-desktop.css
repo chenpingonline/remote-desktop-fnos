@@ -1221,10 +1221,10 @@
 .native-desktop .clipboard-actions button { flex: 1; min-height: 32px; padding: 5px 10px; border-color: var(--border-strong); border-radius: 10px; font-size: 12px; font-weight: 650; color: var(--text-2); }
 .native-desktop .clipboard-actions button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .native-desktop .clipboard-actions button.primary:hover { background: var(--accent-strong); border-color: var(--accent-strong); }
-.native-desktop .clipboard small { font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; color: var(--text-3); }
+.native-desktop .clipboard-status { flex: 1; min-width: 0; font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; color: var(--text-2); }
 .native-desktop .clipboard-heading { padding: 4px 12px; }
-.native-desktop .clipboard-heading h2 { font-size: 14px; font-weight: 650; line-height: 20px; }
-.native-desktop .clipboard-heading button { min-height: 28px; width: 28px; padding: 4px; }
+.native-desktop .clipboard-heading h2 { flex-shrink: 0; margin: 0; font-size: 14px; font-weight: 650; line-height: 20px; }
+.native-desktop .clipboard-heading button { flex-shrink: 0; min-height: 28px; width: 28px; padding: 4px; }
 @media (max-width: 600px) {
   .native-desktop .desktop-overlay .desktop-tools { gap: 8px; padding: 6px; }
   .native-desktop .desktop-overlay .desktop-identity { padding: 0; }
@@ -1289,23 +1289,160 @@
   .remote-session-tab > button[role="tab"] { min-height: 40px; }
   .remote-session-tab .remote-tab-close { width: 36px; height: 36px; }
 }
-.native-desktop .session-performance-hint { margin: 6px 0 0; color: var(--text-2); font-size: 12px; line-height: 1.6; }
+.native-desktop .session-settings-hint { margin: 6px 0 0; color: var(--text-2); font-size: 12px; line-height: 1.6; }
 .native-desktop .session-performance-apply { margin-top: 10px; color: var(--brand); }
 
 /* Compact session chrome: per-tab status, icon actions and one apply footer. */
-.remote-session-header.remote-compact { position: relative; z-index: 30; min-height: 44px; padding-inline: 10px; gap: 12px; }
+.remote-session-header.remote-compact {
+  position: relative;
+  z-index: 30;
+  min-height: 44px;
+  padding: 0 12px;
+  gap: 12px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+}
+.remote-compact .remote-session-tabs {
+  gap: 6px;
+  padding: 2px 0;
+  scrollbar-width: none;
+}
+.remote-compact .remote-session-tabs::-webkit-scrollbar { display: none; }
+.remote-compact .remote-session-tab {
+  height: 30px;
+  max-width: 204px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-3);
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+.remote-compact .remote-session-tab:hover:not(.is-active) {
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
+  color: var(--text);
+}
+.remote-compact .remote-session-tab.is-active {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+}
+html[data-theme='dark'] .remote-session-header.remote-compact {
+  background: var(--bg);
+}
+html[data-theme='dark'] .remote-compact .remote-session-tab.is-active {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+.remote-compact .remote-session-tab > button[role="tab"] {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 4px 0 10px;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 500;
+  border-radius: 7px 0 0 7px;
+}
+.remote-compact .remote-session-tab.is-active > button[role="tab"] {
+  font-weight: 600;
+}
+.remote-compact .remote-session-tab > button[role="tab"]:hover {
+  background: transparent;
+  color: inherit;
+}
+.remote-compact .remote-session-tab .remote-tab-close {
+  width: 22px;
+  height: 22px;
+  min-height: 22px;
+  margin-right: 4px;
+  border-radius: 5px;
+  color: var(--text-3);
+  opacity: 0.65;
+  transition: background-color 140ms ease, color 140ms ease, opacity 140ms ease;
+}
+.remote-compact .remote-session-tab:hover .remote-tab-close,
+.remote-compact .remote-session-tab.is-active .remote-tab-close {
+  opacity: 1;
+}
+.remote-compact .remote-session-tab .remote-tab-close:hover {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.remote-session-status {
+  display: inline-block;
+  flex: 0 0 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-3);
+}
+.remote-session-status[data-state="connected"] {
+  background: var(--success);
+  box-shadow: 0 0 0 2.5px var(--success-soft);
+}
+.remote-session-status[data-state="connecting"] {
+  background: var(--warning, #b7791f);
+  box-shadow: 0 0 0 2.5px var(--warning-soft);
+}
+.remote-session-status[data-state="disconnected"] {
+  background: var(--danger);
+  box-shadow: 0 0 0 2.5px var(--danger-soft);
+}
 .remote-compact .remote-header-button,
-.native-desktop.remote-compact .integrated-tools .desktop-actions > button { width: 32px; height: 32px; min-height: 32px; padding: 0; border: 0; border-radius: 7px; background: transparent; box-shadow: none; }
-.remote-compact .remote-session-tab > button[role="tab"] { min-height: 32px; gap: 7px; font-weight: 500; }
-.remote-compact .remote-session-tab { max-width: 200px; border-radius: 7px; }
-.remote-compact .remote-session-tab.is-active { color: var(--text); }
-.remote-session-status { display: inline-block; flex: 0 0 6px; width: 6px; height: 6px; border-radius: 50%; background: var(--text-3); }
-.remote-session-status[data-state="connected"] { background: var(--success); }
-.remote-session-status[data-state="connecting"] { background: var(--warning, #b7791f); }
-.remote-session-status[data-state="disconnected"] { background: var(--danger); }
-.remote-compact .remote-header-actions { gap: 3px; }
-.native-desktop.remote-compact .integrated-tools .desktop-actions { gap: 3px; }
-.remote-compact .remote-header-divider { margin-inline: 5px; height: 16px; }
+.native-desktop.remote-compact .integrated-tools .desktop-actions > button {
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-2);
+  box-shadow: none;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+.remote-compact .remote-header-button:hover:not(:disabled),
+.native-desktop.remote-compact .integrated-tools .desktop-actions > button:hover:not(:disabled) {
+  background: var(--surface-3);
+  color: var(--text);
+}
+.remote-compact .remote-header-button.remote-new-session {
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  color: var(--text-3);
+}
+.remote-compact .remote-header-button.remote-new-session:hover:not(:disabled) {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+.native-desktop.remote-compact .integrated-tools .desktop-actions > .session-settings-active,
+.remote-compact .remote-header-button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--brand) 12%, var(--surface));
+  border-color: color-mix(in srgb, var(--brand) 26%, transparent);
+  color: var(--brand);
+}
+.remote-compact .remote-header-button.remote-disconnect {
+  color: var(--danger);
+}
+.remote-compact .remote-header-button.remote-disconnect:hover:not(:disabled) {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.remote-compact .remote-header-actions { gap: 4px; }
+.native-desktop.remote-compact .integrated-tools .desktop-actions { gap: 4px; }
+.remote-compact .remote-header-divider {
+  margin-inline: 4px;
+  height: 16px;
+  background: var(--border-strong);
+  opacity: 0.65;
+}
+.native-desktop.remote-compact .integrated-tools .desktop-actions > .mobile-keyboard-button .mobile-keyboard-label {
+  display: none;
+}
 .native-desktop .session-settings-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-top: 1px solid var(--border); background: var(--surface); }
 .native-desktop .session-settings-footer p { min-width: 0; color: var(--text-2); font-size: 12px; line-height: 1.5; }
 .native-desktop .session-settings-footer > button { flex-shrink: 0; min-height: 32px; padding: 6px 12px; border: 0; border-radius: 8px; background: var(--accent); color: var(--accent-ink); font-size: 12px; font-weight: 600; }
@@ -1317,23 +1454,137 @@
   .remote-compact #remote-session-toolbar { margin-right: 0; }
 }
 @media (max-width: 600px) {
-  .remote-session-header.remote-compact { padding: 4px 6px; gap: 0; }
-  .remote-compact .remote-header-button,
-  .native-desktop.remote-compact .integrated-tools .desktop-actions > button { width: 40px; height: 40px; min-height: 40px; }
+  .remote-session-header.remote-compact {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    min-height: 0;
+    padding: 0;
+    gap: 0;
+    background: var(--surface);
+  }
+  .remote-session-header.remote-compact .remote-tab-group {
+    flex: 0 0 auto;
+    flex-basis: auto;
+    width: 100%;
+    padding: 5px 10px;
+    gap: 6px;
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--border);
+  }
+  .remote-session-header.remote-compact .remote-session-tabs {
+    padding: 0;
+  }
+  html[data-theme='dark'] .remote-session-header.remote-compact .remote-tab-group {
+    background: var(--bg);
+  }
+  .remote-session-header.remote-compact .remote-session-tab {
+    height: 30px;
+    max-width: 172px;
+  }
+  .remote-session-header.remote-compact .remote-session-tab > button[role="tab"] {
+    height: 28px;
+    min-height: 28px;
+    padding: 0 2px 0 9px;
+    font-size: 12.5px;
+  }
+  .remote-session-header.remote-compact .remote-session-tab .remote-tab-close {
+    width: 24px;
+    height: 24px;
+    min-height: 24px;
+    margin-right: 3px;
+    opacity: 0.85;
+  }
+  .remote-session-header.remote-compact .remote-header-button.remote-new-session {
+    width: 30px;
+    height: 30px;
+    min-height: 30px;
+    background: color-mix(in srgb, var(--surface) 75%, transparent);
+    border-color: var(--border);
+  }
+  .remote-session-header.remote-compact .remote-header-actions {
+    width: 100%;
+    margin-top: 0;
+    padding: 5px 10px;
+    gap: 4px;
+    background: var(--surface);
+  }
+  .remote-session-header.remote-compact .remote-header-button,
+  .native-desktop.remote-compact .integrated-tools .desktop-actions > button {
+    width: 32px;
+    height: 32px;
+    min-height: 32px;
+    border-radius: 8px;
+  }
+  .native-desktop.remote-compact .integrated-tools .desktop-actions > .mobile-keyboard-button {
+    width: auto;
+    height: 32px;
+    min-height: 32px;
+    padding-inline: 10px;
+    gap: 5px;
+    background: var(--surface-2);
+    border-color: var(--border);
+    color: var(--text);
+    white-space: nowrap;
+  }
+  .native-desktop.remote-compact .integrated-tools .desktop-actions > .mobile-keyboard-button .mobile-keyboard-label {
+    display: inline;
+  }
+  .native-desktop.remote-compact .integrated-tools .desktop-actions > .mobile-keyboard-button.session-settings-active {
+    background: color-mix(in srgb, var(--brand) 14%, var(--surface));
+    border-color: color-mix(in srgb, var(--brand) 34%, var(--border));
+    color: var(--brand);
+  }
+  .remote-session-header.remote-compact .remote-header-button.remote-disconnect {
+    background: color-mix(in srgb, var(--danger-soft) 55%, transparent);
+  }
+  .remote-session-header.remote-compact .remote-header-divider {
+    margin-inline: 3px;
+  }
   .native-desktop .session-settings-footer { padding: 10px 12px; }
 }
 @media (pointer: coarse) {
-  .remote-compact .remote-header-button,
-  .native-desktop.remote-compact .integrated-tools .desktop-actions > button { width: 44px; height: 44px; min-height: 44px; }
-  .remote-compact .remote-tab-close { width: 40px; height: 40px; }
+  .remote-session-header.remote-compact .remote-session-tab > button[role="tab"] {
+    min-height: 28px;
+  }
+  .remote-session-header.remote-compact .remote-session-tab .remote-tab-close {
+    width: 24px;
+    height: 24px;
+    min-height: 24px;
+  }
+  .remote-session-header.remote-compact .remote-header-button,
+  .native-desktop.remote-compact .integrated-tools .desktop-actions > button {
+    width: 34px;
+    height: 34px;
+    min-height: 34px;
+  }
+  .remote-session-header.remote-compact .remote-header-button.remote-new-session {
+    width: 30px;
+    height: 30px;
+    min-height: 30px;
+  }
+  .native-desktop.remote-compact .integrated-tools .desktop-actions > .mobile-keyboard-button {
+    width: auto;
+    height: 34px;
+    min-height: 34px;
+    padding-inline: 10px;
+    gap: 5px;
+    background: var(--surface-2);
+    border-color: var(--border);
+    color: var(--text);
+    white-space: nowrap;
+  }
+  .native-desktop.remote-compact .integrated-tools .desktop-actions > .mobile-keyboard-button .mobile-keyboard-label {
+    display: inline;
+  }
+  .native-desktop.remote-compact .integrated-tools .desktop-actions > .mobile-keyboard-button.session-settings-active {
+    background: color-mix(in srgb, var(--brand) 14%, var(--surface));
+    border-color: color-mix(in srgb, var(--brand) 34%, var(--border));
+    color: var(--brand);
+  }
 }
 
 /* Let session settings grow into the available desktop space. */
-.native-desktop.remote-compact .integrated-tools .desktop-actions > .mobile-keyboard-button {
-  width: auto;
-  padding-inline: 7px;
-  white-space: nowrap;
-}
 .native-desktop .session-settings { display: flex; flex-direction: column; max-height: calc(100dvh - 100px); }
 .native-desktop .session-settings-heading { padding: 4px 12px; }
 .native-desktop .session-settings-heading h2 { font-size: 14px; font-weight: 650; line-height: 20px; }
@@ -1354,6 +1605,30 @@
   align-items: center;
   gap: 8px;
   font-size: 13px;
+}
+.native-desktop .session-scale-details .session-clipboard-option { font-size: 12px; }
+
+.native-desktop .session-settings .session-clipboard-disclosure,
+.native-desktop .session-settings .session-clipboard-help {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 28px;
+  padding: 3px 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.native-desktop .session-settings .session-clipboard-help {
+  width: 28px;
+  justify-content: center;
+}
+
+.native-desktop .session-settings .session-clipboard-disclosure:hover,
+.native-desktop .session-settings .session-clipboard-help:hover {
+  color: var(--text-1);
 }
 .native-desktop .session-clipboard-option label {
   white-space: nowrap;

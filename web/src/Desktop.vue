@@ -1,13 +1,15 @@
 <script setup lang="ts">
-import { displayTransform, performanceDisplay, loadWallpaper, saveWallpaper, loadRenderMode, saveRenderMode, renderModeOptions, type RenderMode, loadDisplayScale, saveDisplayScale, resolutionOptions, loadResolutionMode, saveResolutionMode } from "./display";
+import { displayTransform, fixedResolution, performanceDisplay, loadWallpaper, saveWallpaper, loadRenderMode, saveRenderMode, renderModeOptions, type RenderMode, loadDisplayScale, saveDisplayScale, resolutionOptions, loadResolutionMode, saveResolutionMode } from "./display";
 import AppSelect from "./components/AppSelect.vue";
+import { ElPopover } from "element-plus";
 import { ref, computed, onMounted, onBeforeUnmount, watch, useId, nextTick } from "vue";
 import Guacamole from "./vendor/guacamole.js";
+import { bindTouchMouse } from "./touch-mouse";
 import { sendClipboard, receiveClipboard, copyTextWithEvent } from "./clipboard";
 import { beginFileOffer, clearFileOffer, finishFileOffer, fileClipboardMime, fileOffer } from "./file-clipboard";
 import type { ClipboardChanges } from "./stores/app";
 import { api, states, reasons, readCopiedSelection } from "./api";
-import { Maximize, Unplug, Send, Monitor, SlidersHorizontal, X, Settings, Clipboard, Keyboard } from "lucide-vue-next";
+import { Maximize, Unplug, Send, Monitor, SlidersHorizontal, X, Settings, Clipboard, ChevronRight, CircleHelp, Keyboard } from "lucide-vue-next";
 const props = defineProps<{
     sessionId: string;
     name: string;
@@ -20,9 +22,10 @@ const props = defineProps<{
     toolbarTarget?: string;
     active?: boolean;
     renderMode?: RenderMode;
+    initialResolutionMode?: string;
     wallpaper?: boolean;
   }>(),
-  emit = defineEmits<{ "status-change": [status: string]; close: []; reconnect: [wallpaper?: boolean, clipboardChanges?: ClipboardChanges]; progress: [stage: "connecting" | "waiting" | "ready" | "failed", message?: string] }>();
+  emit = defineEmits<{ "status-change": [status: string]; close: []; reconnect: [wallpaper?: boolean, clipboardChanges?: ClipboardChanges, resolutionMode?: string]; progress: [stage: "connecting" | "waiting" | "ready" | "failed", message?: string] }>();
 const textEnabled = ref(props.clipboard);
 const initialEncoding = props.vncClipboardEncoding || "UTF-8";
 const clipboardEncoding = ref(initialEncoding);
@@ -45,12 +48,14 @@ function applySettings() {
   saveRenderMode(props.protocol, renderMode.value);
   if (props.protocol === "rdp") saveDisplayScale(props.protocol, Number(displayScale.value));
   if (props.protocol === "rdp") saveWallpaper(wallpaper.value);
-  emit("reconnect", wallpaper.value, clipboardPending.value ? clipboardChanges.value : undefined);
+  emit("reconnect", wallpaper.value, clipboardPending.value ? clipboardChanges.value : undefined, resolutionMode.value);
 }
-const resolutionMode = ref(loadResolutionMode(props.protocol));
+const resolutionMode = ref(props.initialResolutionMode ?? loadResolutionMode(props.protocol));
 const remoteResolution = ref({ width: 0, height: 0 });
 function changeResolutionMode() {
   saveResolutionMode(props.protocol, resolutionMode.value);
+  manualResize = fixedResolution(resolutionMode.value);
+  queuedSize = undefined;
   clearTimeout(resizeRetry);
   updateViewport();
 }
@@ -64,6 +69,9 @@ function changeDisplayScale() {
   saveDisplayScale(props.protocol, Number(displayScale.value));
 }
 const localMac = /Mac|iPhone|iPad/.test(navigator.platform);
+// iPad Safari can identify itself as a Mac when requesting desktop sites.
+const showMobileKeyboard = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+  || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const pasteStorageKey = `remote-desktop.vnc-paste.${props.connectionId || props.sessionId}`;
 function loadPasteModifier() {
   try { const saved=localStorage.getItem(pasteStorageKey);if(saved==='ctrl'||saved==='command')return saved; } catch {}
@@ -343,9 +351,10 @@ let client: any,
   firstFrame = false,
   resizeTimer: ReturnType<typeof setTimeout> | undefined,
   resizeRetry: ReturnType<typeof setTimeout> | undefined,
-  requestedSize: { width: number; height: number } | undefined,
+  requestedSize: Resolution | undefined,
   resizeSentAt = 0,
-  queuedSize: { width: number; height: number } | undefined;
+  queuedSize: Resolution | undefined,
+  manualResize: Resolution | undefined;
 watch([status, error], () => {
   if (error.value || status.value !== "已连接") showTools();
   else hideToolsLater();
@@ -386,31 +395,45 @@ function fit() {
   if (!["fit", "fill"].includes(zoom.value)) surface.value.style.width = `${d.getWidth() * renderedScale.x}px`;
   surface.value.style.height = `${d.getHeight() * renderedScale.y}px`;
 }
-function remoteSizeMatches() {
-  if (!requestedSize || !client) return false;
+function sameResolution(a: Resolution, b?: Resolution) {
+  return a.width === b?.width && a.height === b.height;
+}
+function remoteSizeMatches(size: Resolution) {
   const display = client.getDisplay();
   // RDP rounds width to a multiple of 2 or 4 pixels.
-  return Math.abs(display.getWidth() - requestedSize.width) <= 4 &&
-    Math.abs(display.getHeight() - requestedSize.height) <= 4;
+  return Math.abs(display.getWidth() - size.width) <= 4 &&
+    Math.abs(display.getHeight() - size.height) <= 4;
 }
 function requestRemoteSize() {
   clearTimeout(resizeRetry);
   if (!connected || closed || !canvas.value?.clientWidth || !canvas.value.clientHeight) return;
   if (requestedSize) {
-    if (remoteSizeMatches()) { requestedSize = undefined; resizeInfo.value = ""; }
-    else if (Date.now() - resizeSentAt < 8000) {
+    if (remoteSizeMatches(requestedSize)) {
+      if (sameResolution(requestedSize, manualResize)) manualResize = undefined;
+      requestedSize = undefined;
+      resizeInfo.value = "";
+    } else if (Date.now() - resizeSentAt < 8000) {
       resizeRetry = setTimeout(requestRemoteSize, 500);
       return;
+    } else if (manualResize && !sameResolution(requestedSize, manualResize)) {
+      // Give the latest selection its own online attempt before reconnecting.
+      queuedSize = manualResize;
+      requestedSize = undefined;
     } else {
-      // An unconfirmed update must not be retried indefinitely.
       resizeInfo.value = "远端未确认分辨率，请重连应用";
+      if (manualResize) {
+        // Consume this explicit selection before the session is replaced.
+        manualResize = undefined;
+        queuedSize = undefined;
+        emit("reconnect", undefined, undefined, resolutionMode.value);
+      }
       return;
     }
   }
   if (!queuedSize) return;
   const size = queuedSize;
-  const display = client.getDisplay();
-  if (Math.abs(display.getWidth() - size.width) <= 4 && Math.abs(display.getHeight() - size.height) <= 4) {
+  if (remoteSizeMatches(size)) {
+    if (sameResolution(size, manualResize)) manualResize = undefined;
     queuedSize = undefined;
     resizeInfo.value = "";
     return;
@@ -501,7 +524,9 @@ function canvasActive() {
 function clipboardActive() { return props.clipboard && canvasActive(); }
 
 let copyGestureAt = 0;
+let resetTouchGesture: (() => void) | undefined;
 function leaveCanvas() {
+  resetTouchGesture?.();
   useRemoteClipboard = false;
   ++clipboardRevision;
   ++pasteGeneration;
@@ -797,6 +822,7 @@ function sendText() {
   transferText(text.value);
 }
 const keyboardPaste = ref(false);
+const keyboardPasteAdvancedOpen = ref(false);
 watch(keyboardPaste, () => {
   ++pasteGeneration;
   ++clipboardRevision;
@@ -954,41 +980,29 @@ onMounted(async () => {
       return false;
     };
     keyboard.onkeyup = (k: number) => sendKeyboardKey(false, k);
-    type TouchTap = { x: number; y: number; time: number };
-    let lastTouchTap: TouchTap | undefined;
-    let snappedTouchTap: TouchTap | undefined;
     const pointerEvents = ["mousedown", "mouseup", "mousemove"];
-    const sendPointer = (state: any, position = state) => {
-      if (!closed && status.value === "已连接") {
-        if (!mobileKeyboardFocused.value) canvas.value?.focus();
-        const remote = new Guacamole.Mouse.State(state);
-        remote.x = position.x / renderedScale.x;
-        remote.y = position.y / renderedScale.y;
-        client.sendMouseState(remote);
-      }
+    const pointerReady = () => {
+      if (closed || status.value !== "已连接") return false;
+      if (!mobileKeyboardFocused.value) canvas.value?.focus({ preventScroll: true });
+      return true;
     };
     const mouse = new Guacamole.Mouse(el);
     mouse.onEach(pointerEvents, (e: any) => {
-      if (e.type === "mousedown") lastTouchTap = undefined;
-      sendPointer(e.state);
+      if (!pointerReady()) return;
+      if (e.type === "mousedown") resetTouchGesture?.();
+      const remote = new Guacamole.Mouse.State(e.state);
+      remote.x /= renderedScale.x;
+      remote.y /= renderedScale.y;
+      client.sendMouseState(remote);
     });
-    const touchscreen = new Guacamole.Mouse.Touchscreen(el);
-    touchscreen.onEach(pointerEvents, (e: any) => {
-      const { x, y, left, right } = e.state;
-      const now = performance.now();
-      // Measure finger drift in CSS pixels so remote resolution and DPR do not affect it.
-      const nearbyTap = lastTouchTap && now - lastTouchTap.time <= 300 &&
-        Math.hypot(x - lastTouchTap.x, y - lastTouchTap.y) <= 8 ? lastTouchTap : undefined;
-      if (e.type === "mousedown") {
-        snappedTouchTap = left && !right ? nearbyTap : undefined;
-        lastTouchTap = left && !right && !snappedTouchTap ? { x, y, time: now } : undefined;
-      } else if (e.type === "mousemove" && left) {
-        // Guacamole holds the first click during the second touch to allow dragging.
-        if (nearbyTap) return;
-        lastTouchTap = snappedTouchTap = undefined;
-      }
-      sendPointer(e.state, snappedTouchTap ?? nearbyTap);
-      if (e.type === "mouseup") snappedTouchTap = undefined;
+    resetTouchGesture = bindTouchMouse(el, (point, mask) => {
+      if (!pointerReady()) return;
+      const position = Guacamole.Position.fromClientPosition(el, point.x, point.y);
+      const x = Math.floor(position.x / renderedScale.x);
+      const y = Math.floor(position.y / renderedScale.y);
+      client.getDisplay().moveCursor(x, y);
+      // The vendored client only encodes the five vertical/basic mouse buttons.
+      tunnel.sendMessage("mouse", x, y, mask);
     });
     observer = new ResizeObserver(updateViewport);
     observer.observe(canvas.value!);
@@ -1034,6 +1048,7 @@ onMounted(async () => {
   }
 });
 onBeforeUnmount(() => {
+  resetTouchGesture?.();
   closed = true;
   clearTimeout(keyboardRestoreTimer);
   resetMobileComposition();
@@ -1072,9 +1087,9 @@ onBeforeUnmount(() => {
         <div class="desktop-actions">
           <button ref="settingsButton" aria-label="会话设置" title="会话设置" :class="{ 'session-settings-active': settingsOpen }" :aria-expanded="settingsOpen" @click="toggleSettings"><Settings :size="16" aria-hidden="true"/><span v-if="!toolbarTarget">会话设置</span></button>
           <button v-if="clipboard || fileClipboard" ref="clipboardButton" aria-label="剪贴板" :class="{ 'session-settings-active': clipboardOpen }" :title="'剪贴板 · ' + clipboardInfo" :aria-description="clipboardInfo" :aria-expanded="clipboardOpen" :aria-controls="clipboardId + '-panel'" @click="toggleClipboard"><Clipboard :size="16"/><span v-if="!toolbarTarget" class="secondary-label">剪贴板</span><span v-if="clipboardAttention" class="clipboard-attention" aria-hidden="true"/></button>
-          <button type="button" class="mobile-keyboard-button" :class="{ 'session-settings-active': mobileKeyboardFocused }"
-            :disabled="status !== '已连接'" title="打开本机键盘" @click="openMobileKeyboard">
-            <Keyboard :size="16" aria-hidden="true"/><span>键盘</span>
+          <button v-if="showMobileKeyboard" type="button" class="mobile-keyboard-button" :class="{ 'session-settings-active': mobileKeyboardFocused }"
+            :disabled="status !== '已连接'" aria-label="键盘" title="打开本机键盘" @click="openMobileKeyboard">
+            <Keyboard :size="16" aria-hidden="true"/><span class="mobile-keyboard-label">键盘</span>
           </button>
           <button v-if="!toolbarTarget" aria-label="全屏" @click="fullscreen"><Maximize :size="16"/></button>
           <button v-if="!toolbarTarget" aria-label="断开" @click="disconnect"><Unplug :size="16"/><span class="secondary-label">断开</span></button>
@@ -1088,7 +1103,7 @@ onBeforeUnmount(() => {
         <div class="session-settings-body">
           <section class="session-settings-group"><h3>画质与性能</h3>
             <label class="session-row">画质模式<AppSelect v-model="renderMode" @change="changeRenderMode" aria-label="画质模式" :options="renderModeOptions"/></label>
-            <p class="session-performance-hint">{{ renderMode === 'clear' ? '无损画面，适合文字和代码；视频可能较慢。' : renderMode === 'smooth' ? (protocol === 'rdp' ? '优先动态画面；自动分辨率最高 1920 × 1080，固定分辨率保持所选尺寸。' : '降低图像质量与压缩负担，优先动态画面。') : '自动平衡画面清晰度和传输速度，适合日常操作。' }}</p>
+            <p class="session-settings-hint">{{ renderMode === 'clear' ? '无损画面，适合文字和代码；视频可能较慢。' : renderMode === 'smooth' ? (protocol === 'rdp' ? '优先动态画面；自动分辨率最高 1920 × 1080，固定分辨率保持所选尺寸。' : '降低图像质量与压缩负担，优先动态画面。') : '自动平衡画面清晰度和传输速度，适合日常操作。' }}</p>
           </section>
           <section class="session-settings-group"><h3>显示</h3>
             <label v-if="protocol === 'rdp'" class="session-row">桌面壁纸<input class="session-wallpaper-switch" type="checkbox" role="switch" aria-label="桌面壁纸" v-model="wallpaper" @change="saveWallpaper(wallpaper)" /></label>
@@ -1124,14 +1139,29 @@ onBeforeUnmount(() => {
                 <input :id="clipboardId + '-files'" class="session-wallpaper-switch" type="checkbox" role="switch" v-model="filesEnabled" />
               </div>
             </div>
-            <details v-if="protocol === 'rdp' && clipboard" class="session-scale-details">
-              <summary>高级选项</summary>
-              <div class="session-clipboard-option">
+            <div v-if="protocol === 'rdp' && clipboard" class="session-scale-details">
+              <div class="flex items-center gap-1">
+                <button type="button" class="session-clipboard-disclosure"
+                  :aria-expanded="keyboardPasteAdvancedOpen" :aria-controls="clipboardId + '-advanced'"
+                  @click="keyboardPasteAdvancedOpen = !keyboardPasteAdvancedOpen">
+                  <ChevronRight :size="12" :class="{ 'rotate-90': keyboardPasteAdvancedOpen }" aria-hidden="true" />
+                  高级选项
+                </button>
+                <ElPopover v-if="settingsOpen" trigger="click" placement="top-start" :append-to="panel"
+                  width="min(288px, calc(100vw - 32px))">
+                  <template #reference>
+                    <button type="button" class="session-clipboard-help" aria-label="键盘粘贴说明">
+                      <CircleHelp :size="15" aria-hidden="true" />
+                    </button>
+                  </template>
+                  <p class="m-0 leading-relaxed">仅在远端使用 Linux GTK 应用时开启。Windows 上粘贴中文可能会打出一串十六进制字符，请关闭此选项并使用文本剪贴板。键盘粘贴较慢，换行会按下回车。</p>
+                </ElPopover>
+              </div>
+              <div v-show="keyboardPasteAdvancedOpen" :id="clipboardId + '-advanced'" class="session-clipboard-option">
                 <label :for="clipboardId + '-keyboard'">使用键盘粘贴</label>
                 <input :id="clipboardId + '-keyboard'" v-model="keyboardPaste" class="session-wallpaper-switch" type="checkbox" role="switch" />
               </div>
-              <p>适用于 Linux GTK 应用。输入较慢，换行会按下回车。</p>
-            </details>
+            </div>
             <label v-if="protocol === 'vnc' && textEnabled" class="session-row"><span class="font-semibold text-ink">文本编码</span><AppSelect
               v-model="clipboardEncoding" aria-label="剪贴板文本编码"
               :options="[{ value: 'UTF-8', label: 'UTF-8' }, { value: 'ISO8859-1', label: 'Latin-1（旧服务器）' }]"
@@ -1168,7 +1198,7 @@ onBeforeUnmount(() => {
       @keydown.capture="clipboardShortcut"
       @paste.capture="pasteText"
     ><div ref="surface" class="remote-surface" /></div>
-    <textarea ref="mobileKeyboardInput" class="mobile-keyboard-input" tabindex="-1"
+    <textarea v-if="showMobileKeyboard" ref="mobileKeyboardInput" class="mobile-keyboard-input" tabindex="-1"
       aria-label="远程键盘输入" inputmode="text" enterkeyhint="enter" autocomplete="off"
       autocapitalize="off" autocorrect="off" spellcheck="false"
       @focus="focusMobileKeyboard" @blur="blurMobileKeyboard"
@@ -1177,6 +1207,7 @@ onBeforeUnmount(() => {
     <section v-if="clipboardOpen" :id="clipboardId + '-panel'" class="clipboard" role="dialog" :aria-labelledby="clipboardId + '-title'" aria-modal="false" @keydown.esc.stop.prevent="closeClipboard">
       <div class="clipboard-heading">
         <h2 :id="clipboardId + '-title'">{{ fileClipboard ? '剪贴板' : '文本剪贴板' }}</h2>
+        <span class="clipboard-status" role="status">{{ clipboardInfo }}</span>
         <button type="button" aria-label="关闭剪贴板" @click="closeClipboard"><X :size="16" /></button>
       </div>
       <div class="clipboard-body">
@@ -1196,7 +1227,6 @@ onBeforeUnmount(() => {
           <button v-if="keyboardSending" @click="stopKeyboardInput">停止输入</button>
           <button @click="copyText">复制到本机</button>
         </div>
-        <small role="status">{{ clipboardInfo }}</small>
       </div>
     </section>
   </section>

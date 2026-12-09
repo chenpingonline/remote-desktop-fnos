@@ -726,6 +726,7 @@ func (a *App) writeObject(w http.ResponseWriter, r *http.Request, u User, kind, 
 				return
 			}
 		} else {
+			c.Settings.RDPTLS10Compat = false
 			c.Settings.RDPLegacyTextEncoding = ""
 		}
 		if c.Protocol != "vnc" {

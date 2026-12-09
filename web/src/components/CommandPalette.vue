@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   ArrowUpRight,
+  BookOpen,
   Command,
   FolderClosed,
   History,
@@ -50,6 +51,7 @@ const navItems: CommandItem[] = [
   { key: 'nav-credentials', label: '我的凭据', hint: '密码、密钥与令牌', icon: KeyRound, path: '/credentials' },
   { key: 'nav-wol', label: '网络唤醒', hint: 'WOL 远程开机', icon: Zap, path: '/wol' },
   { key: 'nav-settings', label: '设置', hint: '外观、安全与数据', icon: Settings2, path: '/settings' },
+  { key: 'nav-manual', label: '使用手册', hint: '首次连接、功能指引与故障排查', icon: BookOpen, path: '/manual' },
 ]
 
 const actions = computed<CommandItem[]>(() => [

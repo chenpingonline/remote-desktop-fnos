@@ -91,7 +91,8 @@ const NativeSocket = window.WebSocket;
       };
     }
     setTimeout(() => { this.readyState = 1; this.onopen?.(new Event('open'));
-      this.push(encode('', 'preview') + (previewParams.has('failed') ? '' : renderFrame(innerWidth, innerHeight)));
+      const display = previewParams.has('ignore-resize') ? createdSessions.at(-1)?.display : undefined;
+      this.push(encode('', 'preview') + (previewParams.has('failed') ? '' : renderFrame(display?.width ?? innerWidth, display?.height ?? innerHeight)));
     }, 30);
   }
   textId?: string;

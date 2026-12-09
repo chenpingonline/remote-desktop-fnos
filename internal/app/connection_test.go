@@ -204,3 +204,28 @@ func TestRDPLegacyTextEncoding(t *testing.T) {
 		t.Fatalf("unsupported code page accepted: %d", w.Code)
 	}
 }
+
+func TestRDPTLS10CompatibilityIsPerConnection(t *testing.T) {
+	a := testApp(t)
+	for _, tc := range []struct {
+		protocol string
+		enabled  bool
+		expected bool
+	}{
+		{protocol: "rdp"},
+		{protocol: "rdp", enabled: true, expected: true},
+		{protocol: "vnc", enabled: true},
+	} {
+		c := Connection{Name: "desktop", Protocol: tc.protocol, Host: "localhost", Port: 3389,
+			Settings: Settings{RDPTLS10Compat: tc.enabled}}
+		id := object(t, call(a, "alice", "POST", "/connections", c))["id"].(string)
+		var saved Connection
+		if err := a.get("connections", id, "alice", &saved); err != nil {
+			t.Fatal(err)
+		}
+		forwarded := params(&Session{Config: saved})["tls10-compat"] == "true"
+		if saved.Settings.RDPTLS10Compat != tc.expected || forwarded != tc.expected {
+			t.Errorf("%+v: stored compatibility %t, forwarded %t", tc, saved.Settings.RDPTLS10Compat, forwarded)
+		}
+	}
+}

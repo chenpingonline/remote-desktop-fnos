@@ -5,6 +5,7 @@ import { AlertCircle, Monitor, RefreshCw } from "lucide-vue-next";
 import AppSidebar from "./components/AppSidebar.vue";
 import CommandPalette from "./components/CommandPalette.vue";
 import RemoteSessionOverlay from "./components/RemoteSessionOverlay.vue";
+import WorkspaceFooter from "./components/WorkspaceFooter.vue";
 import { openCommandPalette, toggleSidebar, ui } from "./stores/ui";
 
 import {
@@ -166,7 +167,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleGlobalKey));
       @click="toggleSidebar(false)"
     ></button>
 
-    <div class="app-body flex min-h-screen flex-col nav:pl-[232px]">
+    <div class="app-body flex min-h-dvh flex-col nav:pl-[232px]">
       <div
         v-if="syncError"
         role="alert"
@@ -184,24 +185,20 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleGlobalKey));
           <RefreshCw :size="12" />重试
         </button>
       </div>
-      <main ref="workspaceMain" class="flex-1">
-        <RouterView v-slot="{ Component }">
-          <Transition
-            mode="out-in"
-            enter-active-class="transition duration-200 ease-out"
-            enter-from-class="translate-y-2 opacity-0"
-            enter-to-class="translate-y-0 opacity-100"
-            leave-active-class="transition duration-150 ease-in"
-            leave-from-class="opacity-100"
-            leave-to-class="opacity-0"
-          >
-            <component :is="Component" />
-          </Transition>
-        </RouterView>
+      <main
+        ref="workspaceMain"
+        class="flex-1"
+        :class="{ 'pb-16': ui.remote.sessions.length && !ui.remote.open }"
+      >
+        <RouterView />
       </main>
+      <WorkspaceFooter v-if="route.meta.supportFooter" />
+      <div v-if="route.name === 'settings'" id="settings-footer"></div>
     </div>
 
     <CommandPalette />
-    <RemoteSessionOverlay />
+    <RemoteSessionOverlay
+      :footer-visible="route.meta.supportFooter === true || route.name === 'settings' || route.name === 'manual'"
+    />
   </div>
 </template>

@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>远程桌面使用手册</title>
+  <link rel="stylesheet" href="manual.css">
+  <script src="manual.js" defer></script>
+</head>
+<body id="top">
+  <div class="layout">
+    <nav aria-label="手册目录" class="contents">
+      <ol>
+        <li><a href="#quick-start" aria-current="location">首次连接</a></li>
+        <li><a href="#connections">连接与凭据</a></li>
+        <li><a href="#workspace">远程桌面操作</a></li>
+        <li><a href="#clipboard">剪贴板与声音</a></li>
+        <li><a href="#wake">网络唤醒 (WOL)</a></li>
+        <li><a href="#settings">会话记录与设置</a></li>
+        <li><a href="#troubleshooting">常见问题排查</a></li>
+        <li><a href="#community">交流群</a></li>
+      </ol>
+    </nav>
+
+    <main>
+      <section id="quick-start" aria-labelledby="quick-start-heading">
+        <h2 id="quick-start-heading">首次连接</h2>
+        <p class="lead">先让目标电脑保持开机且未睡眠，确认飞牛 NAS 能够访问它的局域网 IP 和对应端口。</p>
+
+        <div class="quick-flow" aria-label="快速上手步骤">
+          <div class="flow-card">
+            <span class="flow-step">第 1 步</span>
+            <strong>开启目标电脑远程服务</strong>
+            <span>Windows 开启 RDP，Mac 或 Linux 开启 VNC，确保与 NAS 网络互通。</span>
+          </div>
+          <div class="flow-card">
+            <span class="flow-step">第 2 步</span>
+            <strong>新建连接配置</strong>
+            <span>填写主机 IP、端口、协议与登录凭据，保存后自动检测端口连通性。</span>
+          </div>
+          <div class="flow-card">
+            <span class="flow-step">第 3 步</span>
+            <strong>一键发起远程控制</strong>
+            <span>核对首次证书指纹即可进入桌面，支持画质调节、剪贴板与多会话切换。</span>
+          </div>
+        </div>
+
+        <dl class="protocols">
+          <div>
+            <dt>Windows RDP <span class="badge">默认端口 3389</span></dt>
+            <dd>适用于 Windows 专业版 / 企业版 / 教育版 / Server。在目标电脑打开「设置 → 系统 → 远程桌面」并启用，确认登录账户具备远程权限。登录时请使用<strong>账户密码</strong>（Windows Hello PIN 无法用于 RDP）。Windows 家庭版可安装第三方 VNC 服务后改用 VNC 连接。</dd>
+          </div>
+          <div>
+            <dt>Mac / Linux VNC <span class="badge">常用端口 5900</span></dt>
+            <dd>Mac 在「系统设置 → 通用 → 共享」中开启「屏幕共享」（若开启了远程管理请先关闭），点开详情启用「VNC 显示程序可以使用密码控制屏幕」并设置独立 VNC 密码。Linux 可启用系统自带远程共享或 TigerVNC / xrdp；如修改过端口，填写实际端口即可。</dd>
+          </div>
+        </dl>
+
+        <h3>新建并连接设备</h3>
+        <ol class="steps">
+          <li>进入<strong>「我的连接 → 新建连接」</strong>，填写<strong>连接名称、主机地址 / IP、端口</strong>，选择协议（RDP 或 VNC），也可按需指定设备图标和所属分组。</li>
+          <li>在<strong>「认证方式」</strong>中按需选择：<strong>连接时输入</strong>（不保存密码）、<strong>使用已有</strong>（复用「我的凭据」）、<strong>新建</strong>（同时存为可复用凭据）；仅当目标 VNC 允许免认证时才选<strong>无密码</strong>。</li>
+          <li>点击<strong>「创建连接」</strong>后，回到连接卡片点击<strong>「连接」</strong>。首次连接 RDP 自签名证书主机时，系统会展示证书指纹，请先核对再选择信任；若后续指纹发生变化，请确认是否重装系统或更换了设备再继续。</li>
+        </ol>
+
+        <div class="tip">
+          <strong>旧版 Windows 兼容提示：</strong>日常连接会自动协商安全模式，无需手动配置。仅当连接 Windows 7 / Server 2008 R2 等老旧设备遇到握手失败时，可在 RDP 连接弹窗展开<strong>「高级设置」</strong>开启<strong>「兼容 TLS 1.0」</strong>；若旧电脑无法提供可校验证书，系统会在每次连接前提示确认「仅本次连接」。
+        </div>
+
+        <figure>
+          <img src="images/new-connection.png" width="764" height="452" alt="新建连接弹窗，示例填写 Windows 工作站、192.0.2.10、3389，并选择 RDP 和连接时输入">
+          <figcaption>新建 RDP 连接示例。请将示例 IP 替换为目标电脑实际的局域网地址。</figcaption>
+        </figure>
+      </section>
+
+      <section id="connections" aria-labelledby="connections-heading">
+        <h2 id="connections-heading">连接与凭据</h2>
+        <p class="lead">设备较多时，可通过分组、收藏、搜索与凭据复用高效管理。</p>
+        <ul class="feature-list">
+          <li><strong>快速找设备：</strong>在「我的连接」顶部可按名称、IP 或标签搜索，也支持按分组筛选和收藏常用设备。在任意页面按 <kbd>Ctrl</kbd> + <kbd>K</kbd>（Mac 为 <kbd>⌘</kbd> + <kbd>K</kbd>）即可呼出全局快速搜索。</li>
+          <li><strong>检测状态与编辑：</strong>点击<strong>「刷新连接列表」</strong>可实时检测各设备端口的 TCP 连通性。在卡片右上角的更多菜单中可编辑连接、发送网络唤醒或删除设备。注意：端口可达只表示网络畅通，登录时仍需通过凭据和证书验证。</li>
+          <li><strong>复用登录凭据：</strong>在<strong>「我的凭据」</strong>中集中维护常用的 RDP / VNC 账号密码。多个连接引用同一组凭据后，修改一次密码即可全局生效。删除某条凭据前，请先解除关联它的连接。</li>
+          <li><strong>后台保持会话：</strong>在远程桌面中切回管理页面时，正在运行的连接不会断开；管理页右下角会出现<strong>「返回 某设备」</strong>悬浮按钮并显示当前活跃会话数，随时点击即可回到桌面。</li>
+        </ul>
+
+        <figure>
+          <img src="images/connections.png" width="1280" height="448" alt="我的连接页面，显示分组、搜索框、刷新和新建连接，以及 Windows、Mac 和 Linux 示例卡片" loading="lazy">
+          <figcaption>「我的连接」主界面：支持分组筛选、实时端口状态检测与一键发起连接。</figcaption>
+        </figure>
+      </section>
+
+      <section id="workspace" aria-labelledby="workspace-heading">
+        <h2 id="workspace-heading">远程桌面操作</h2>
+        <p class="lead">进入远程桌面后，可通过顶部标签栏和右侧「会话设置」灵活调整操作体验。</p>
+        <ul class="feature-list">
+          <li><strong>多会话切换与断开：</strong>顶部标签栏支持同时打开多个设备并随时切换；点击标签旁的 <strong>+</strong> 可返回管理页新增连接（原有会话保持在线）；关闭某个标签即断开该连接。点击全屏按钮可沉浸操作，按 <kbd>Esc</kbd> 退出全屏。</li>
+          <li><strong>画质模式选择：</strong>点击顶部齿轮打开<strong>「会话设置」</strong>，可切换<strong>平衡</strong>（日常推荐）、<strong>清晰</strong>（无损画质，适合阅读文字与代码）和<strong>流畅</strong>（优先帧率，适合视频与动态画面；RDP 自动分辨率下最高 1920 × 1080）。</li>
+          <li><strong>画面适配与分辨率：</strong>支持「适应窗口（保持比例）」「铺满窗口」「像素原始尺寸」及 125% / 150% 缩放。RDP 还支持调整<strong>分辨率</strong>、<strong>内容大小（显示缩放）</strong>和<strong>桌面壁纸</strong>开关（关闭壁纸可减少带宽占用）。若界面出现<strong>「重新连接并应用」</strong>提示，请先保存远端未保存的文件再点击应用。</li>
+          <li><strong>按键映射：</strong>在「会话设置」中可调整<strong>按键映射</strong>以适配不同操作系统键盘习惯；连接 Mac VNC 时，可将<strong>「远端粘贴快捷键」</strong>切换为 <kbd>Command</kbd> + <kbd>V</kbd>。</li>
+        </ul>
+
+        <figure>
+          <img src="images/session-settings.png" width="940" height="760" alt="远程会话顶部工具栏和右侧会话设置面板，包含画质、显示和剪贴板选项" loading="lazy">
+          <figcaption>点击顶部工具栏的齿轮图标即可展开「会话设置」，按需调节画质、分辨率与剪贴板。</figcaption>
+        </figure>
+      </section>
+
+      <section id="clipboard" aria-labelledby="clipboard-heading">
+        <h2 id="clipboard-heading">剪贴板与声音</h2>
+        <ul class="feature-list">
+          <li><strong>双向文本剪贴板：</strong>在「会话设置」开启<strong>「文本剪贴板」</strong>后，即可在本机与远端桌面之间双向复制粘贴。在同一个 RDP 桌面内复制粘贴时，会优先直接使用远端剪贴板；切回本机或切换其他桌面后自动恢复同步。</li>
+          <li><strong>手动剪贴板面板：</strong>如果浏览器出于安全策略拦截了自动剪贴板读写，可点击顶部工具栏的<strong>「剪贴板」</strong>按钮，在弹出面板中手动粘贴或复制文本。</li>
+          <li><strong>旧软件中文乱码处理：</strong>若在远端老旧 Windows 软件中粘贴中文出现乱码或问号，可在该 RDP 连接的「编辑连接 → 高级设置」中开启<strong>「旧式文本兼容」</strong>并选择对应编码（简体中文通常选 <code>CP936</code>）；VNC 连接可在会话设置中切换「剪贴板文本编码」。</li>
+          <li><strong>跨会话文件复制（Windows RDP）：</strong>在两个同时打开的 RDP 会话中都开启<strong>「跨会话文件剪贴板」</strong>后，可在源桌面复制文件，直接切换到另一个 RDP 桌面粘贴。单次最多传输 <strong>64 个普通文件</strong>，总大小不超过 <strong>256 MiB</strong>。</li>
+          <li><strong>远端声音播放（RDP）：</strong>RDP 连接支持通过浏览器直接播放远端 Windows 声音。若浏览器阻止了音频自动播放，点击一次远程桌面画面即可恢复出声。</li>
+        </ul>
+      </section>
+
+      <section id="wake" aria-labelledby="wake-heading">
+        <h2 id="wake-heading">网络唤醒 (WOL)</h2>
+        <p class="lead">当目标电脑处于睡眠或支持唤醒的关机状态时，可通过 NAS 发送局域网魔术封包（UDP 9）远程唤醒。</p>
+        <ol class="steps">
+          <li><strong>在目标电脑启用 WOL：</strong>优先使用<strong>有线网口</strong>并保持通电。Windows 需在主板 BIOS / UEFI 开启 Wake on LAN，并在「设备管理器 → 网络适配器 → 网卡属性」中启用 <code>Wake on Magic Packet</code> 及电源管理唤醒选项；Mac 需在「系统设置 → 电池 / 能源」开启「唤醒以供网络访问」。</li>
+          <li><strong>获取物理 MAC 地址：</strong>Windows 运行 <code>ipconfig /all</code> 查看有线以太网卡的「物理地址」；Mac 在「系统设置 → 网络 → 以太网 → 详细信息 → 硬件」查看。请勿填写 Wi-Fi、蓝牙或虚拟网卡的 MAC。</li>
+          <li><strong>在应用中配置唤醒：</strong>进入<strong>「网络唤醒 → 新建唤醒」</strong>关联已有连接并填入 MAC（或在编辑连接时直接打开「网络唤醒」开关）。<strong>广播地址建议留空</strong>，由 NAS 自动匹配直连子网；如有多网段需求，再手动填写 NAS 直连子网的广播地址。</li>
+          <li><strong>分步验证：</strong>先确保目标电脑开机状态下能正常远程连接，再将其置于<strong>睡眠</strong>状态并点击「唤醒」，稍等片刻后回到「我的连接」刷新状态即可连接。建议在路由器中为目标电脑绑定固定 DHCP IP，避免唤醒后地址变动。</li>
+        </ol>
+        <div class="note">
+          <strong>注意事项：</strong>提示「唤醒包已发送」仅代表 NAS 已发出广播包，能否真正唤醒取决于主板固件、网卡驱动、供电状态以及网络拓扑。NAS 与目标电脑通常需处于同一局域网广播域内，无法直接跨路由或公网广播；能否从完全关机或 Windows 快速启动状态唤醒需以设备实测为准。
+        </div>
+
+        <figure>
+          <img src="images/wake.png" width="584" height="440" alt="新建唤醒项弹窗，已选 Windows 工作站，填写了示例 MAC 地址并将广播地址留空" loading="lazy">
+          <figcaption>填写目标电脑实际用于联网的有线网卡 MAC 地址，广播地址通常留空即可。</figcaption>
+        </figure>
+      </section>
+
+      <section id="settings" aria-labelledby="settings-heading">
+        <h2 id="settings-heading">会话记录与设置</h2>
+        <dl class="reference">
+          <div>
+            <dt>会话记录</dt>
+            <dd>自动记录历史连接的设备、协议、开始时间、时长、状态与失败原因（默认保留 90 天）。支持关键词搜索、按状态与时间筛选、分页浏览，以及一键导出 CSV 归档。</dd>
+          </div>
+          <div>
+            <dt>设置 → 通用 / 外观</dt>
+            <dd>「通用」可调整显示时区、默认启动页（我的连接 / 会话记录）及断开前确认开关；「外观」可切换浅色 / 深色主题、配色风格（中性白 / 暖砂 / 冷雾）、界面字号字重及减少动态效果，外观偏好保存在当前浏览器中。</dd>
+          </div>
+          <div>
+            <dt>设置 → 安全与证书</dt>
+            <dd>集中管理已信任的 RDP 主机证书，随时核对指纹或撤销不再信任的设备记录。</dd>
+          </div>
+          <div>
+            <dt>设置 → 远程登录</dt>
+            <dd>管理员可开启独立登录入口（默认关闭），自定义 HTTPS 端口、账号和密码。独立登录后使用管理员工作区的连接与凭据，左侧栏底部可随时退出登录。修改配置或关闭入口会断开当前远程会话。跨网访问请务必配合可信网络与 HTTPS。</dd>
+          </div>
+          <div>
+            <dt>设置 → 运行与诊断 / 关于</dt>
+            <dd>可重新检测桌面引擎运行状态、查看最近 5 条异常及排查建议，展开查看操作记录与会话限制（管理员可配置每人/全局会话上限、空闲超时与最长时长）。遇到问题可点击「问题反馈」前往飞牛社区，并附上报错信息与「关于」中的版本号。</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section id="troubleshooting" aria-labelledby="troubleshooting-heading">
+        <h2 id="troubleshooting-heading">常见问题排查</h2>
+        <div class="faq-list">
+          <details>
+            <summary>设备显示端口不可达或连接超时</summary>
+            <div class="faq-body">
+              <ul>
+                <li>确认目标电脑已开机且未处于睡眠状态（刚发送网络唤醒时请等待 10–30 秒再刷新）。</li>
+                <li>核对连接中的局域网 IP 和端口是否正确（RDP 默认 3389，VNC 默认 5900），可在路由器中为目标机分配固定 IP。</li>
+                <li>检查目标电脑远程服务是否已开启，以及系统防火墙是否放行了对应入站端口（无需关闭整个防火墙）。</li>
+                <li>确认飞牛 NAS 与目标电脑之间网络互通，不存在防火墙拦截或 VLAN 隔离。</li>
+              </ul>
+            </div>
+          </details>
+
+          <details>
+            <summary>端口可达，但提示认证失败或无法登录</summary>
+            <div class="faq-body">
+              <ul>
+                <li><strong>Windows RDP：</strong>确认该账户具有远程桌面权限，且填写的是<strong>账户密码</strong>而非 Windows Hello PIN；本地账户可尝试 <code>电脑名\用户名</code>，域账户使用 <code>域名\用户名</code>，微软账户填写对应登录邮箱和密码。</li>
+                <li><strong>Mac VNC：</strong>需在「屏幕共享」详情中勾选允许 VNC 密码控制，并填写专门设置的 VNC 密码，而不是 Mac 开机登录密码。</li>
+              </ul>
+            </div>
+          </details>
+
+          <details>
+            <summary>旧版 Windows（如 Win7 / Server 2008 R2）连接握手失败</summary>
+            <div class="faq-body">
+              <p>旧系统可能仅支持老版本 TLS 协议。请编辑该 RDP 连接，展开底部<strong>「高级设置」</strong>并开启<strong>「兼容 TLS 1.0」</strong>（仅对该连接生效）。若旧电脑使用传统 RDP 且无法提供可校验证书，每次连接时在弹窗确认「仅本次连接」即可。</p>
+            </div>
+          </details>
+
+          <details>
+            <summary>连接时弹出「RDP 证书指纹」确认窗口怎么处理？</summary>
+            <div class="faq-body">
+              <p>这是为了防止中间人攻击的安全校验。首次连接目标电脑时，核对主机信息与指纹无误后选择保存信任即可；如果同一台电脑在未重装系统、未更换证书的情况下突然提示<strong>指纹变更</strong>，请先确认 IP 是否被其他设备占用后再决定是否继续。</p>
+            </div>
+          </details>
+
+          <details>
+            <summary>画面太小、发虚、模糊或操作卡顿</summary>
+            <div class="faq-body">
+              <ul>
+                <li>在「会话设置」中先调整<strong>画面适配</strong>（推荐「适应窗口」）与 RDP <strong>分辨率 / 内容大小</strong>。</li>
+                <li>看文档或写代码时切换为<strong>清晰模式</strong>；看视频或拖动窗口卡顿时切换为<strong>流畅模式</strong>，并关闭「桌面壁纸」以节省带宽。</li>
+              </ul>
+            </div>
+          </details>
+
+          <details>
+            <summary>复制粘贴无效、中文乱码或没有远端声音</summary>
+            <div class="faq-body">
+              <ul>
+                <li>确认「会话设置」中已开启「文本剪贴板」，并允许浏览器访问剪贴板；若浏览器拦截，使用顶部工具栏的「剪贴板」面板手动读写。</li>
+                <li>远端旧版 Windows 软件粘贴中文变乱码或问号：编辑该 RDP 连接 → 展开「高级设置」→ 开启<strong>「旧式文本兼容」</strong>并将编码设为 <code>CP936</code>。VNC 乱码请检查会话设置中的「剪贴板文本编码」。</li>
+                <li>RDP 没有声音：浏览器默认可能限制自动播放音频，先在远程桌面画面内点击一次即可恢复。</li>
+              </ul>
+            </div>
+          </details>
+
+          <details>
+            <summary>发送网络唤醒包后，电脑没有反应</summary>
+            <div class="faq-body">
+              <ul>
+                <li>核对填写的是否为<strong>实际插网线的有线网卡 MAC 地址</strong>（不要填 Wi-Fi 或虚拟网卡）。</li>
+                <li>确认主板 BIOS、系统网卡驱动里的魔术封包唤醒均已开启，且电脑处于接通电源状态。</li>
+                <li>先测试从「睡眠」唤醒；若仅「关机」无法唤醒，检查主板关机供电设置以及 Windows「快速启动」选项。</li>
+              </ul>
+            </div>
+          </details>
+        </div>
+
+        <div class="footer-actions">
+          <span>仍未解决？可在「设置 → 运行与诊断」查看异常详情或前往飞牛社区反馈。</span>
+          <a href="#top" class="back">回到顶部 ↑</a>
+        </div>
+      </section>
+
+      <section id="community" aria-labelledby="community-heading">
+        <h2 id="community-heading">交流群</h2>
+        <p class="lead">欢迎加入飞牛「远程桌面」用户交流群，一起交流使用经验、反馈问题或提出新功能建议。</p>
+
+        <div class="community-card">
+          <div class="community-info">
+            <div class="community-heading">
+              <strong>飞牛「远程桌面」应用交流群</strong>
+              <span class="badge">QQ 群</span>
+            </div>
+
+            <div class="community-number-row">
+              <div class="community-number-box">
+                <span class="community-number-label">QQ 群号</span>
+                <code class="community-number">1134968805</code>
+              </div>
+              <button type="button" class="community-copy" data-copy="1134968805">复制群号</button>
+            </div>
+
+            <ul class="community-notes">
+              <li>使用手机 QQ 扫描二维码，或直接搜索群号即可申请加入。</li>
+              <li>反馈问题时建议附上目标系统类型、应用版本号及报错截图，便于快速排查。</li>
+            </ul>
+          </div>
+
+          <div class="community-qr-wrap">
+            <img
+              src="images/qq-group-light.jpg"
+              width="574"
+              height="1024"
+              alt="飞牛远程桌面 QQ 交流群二维码（群号 1134968805）"
+              class="community-qr community-qr-light"
+              loading="lazy"
+            >
+            <img
+              src="images/qq-group-dark.jpg"
+              width="574"
+              height="1024"
+              alt="飞牛远程桌面 QQ 交流群二维码（群号 1134968805）"
+              class="community-qr community-qr-dark"
+              loading="lazy"
+            >
+            <span class="community-qr-caption">手机 QQ 扫码加入群聊</span>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+</body>
+</html>

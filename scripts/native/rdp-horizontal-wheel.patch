@@ -1,0 +1,22 @@
+--- a/src/protocols/rdp/input-queue.c
++++ b/src/protocols/rdp/input-queue.c
+@@ -146,6 +146,19 @@
+ 
+         }
+ 
++        /* VNC-compatible button bits 6 and 7 represent horizontal wheel ticks. */
++        if (pressed_mask & 0x60) {
++            rdpInput* input = GUAC_RDP_CONTEXT(rdp_inst)->input;
++            pthread_mutex_lock(&(rdp_client->message_lock));
++            if (pressed_mask & 0x20)
++                input->MouseEvent(input,
++                        PTR_FLAGS_HWHEEL | PTR_FLAGS_WHEEL_NEGATIVE | 0x88, x, y);
++            if (pressed_mask & 0x40)
++                input->MouseEvent(input,
++                        PTR_FLAGS_HWHEEL | 0x78, x, y);
++            pthread_mutex_unlock(&(rdp_client->message_lock));
++        }
++
+         rdp_client->mouse_button_mask = mask;
+     }
+ 

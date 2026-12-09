@@ -353,13 +353,28 @@ function resetFilters() {
       </div>
 
       </div>
-      <footer class="flex min-h-[34px] flex-wrap items-center gap-2 border-t border-line bg-soft px-3 text-ui-10.5 text-faint">
-        <span>共 {{ total }} 条</span>
-        <el-pagination v-if="total > pageSize" v-model:current-page="page" :page-size="pageSize" :total="total"
-          size="small" layout="prev, pager, next" :pager-count="5" aria-label="会话记录分页" />
-        <span class="h-0.5 w-0.5 rounded-full bg-line-strong"></span>
-        <span>会话记录默认保留 90 天</span>
-        <span class="ml-auto flex items-center gap-1"><Clock3 :size="11" /> 显示时区：{{ state.settings.timezone }}</span>
+      <footer class="flex min-h-[46px] flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-line bg-soft px-3.5 py-2 text-ui-11 text-faint md:grid md:grid-cols-[1fr_auto_1fr] md:items-center">
+        <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span class="tabular-nums text-muted">共 <strong class="font-semibold text-ink">{{ total }}</strong> 条</span>
+          <span class="h-1 w-1 rounded-full bg-line-strong" aria-hidden="true"></span>
+          <span>会话记录默认保留 90 天</span>
+        </div>
+        <div class="flex justify-center">
+          <el-pagination
+            v-if="total > pageSize"
+            v-model:current-page="page"
+            :page-size="pageSize"
+            :total="total"
+            size="small"
+            layout="prev, pager, next"
+            :pager-count="5"
+            aria-label="会话记录分页"
+          />
+        </div>
+        <span class="flex items-center gap-1 text-ui-10.5 text-faint md:justify-self-end">
+          <Clock3 :size="11" class="flex-none" />
+          <span>显示时区：{{ state.settings.timezone }}</span>
+        </span>
       </footer>
     </section>
 

@@ -45,6 +45,7 @@ interface ConnectionFormState {
   notes: string;
   favorite: boolean;
   wallpaper: boolean;
+  rdpTls10Compat: boolean;
   legacyTextEnabled: boolean;
   rdpLegacyTextEncoding: string;
   wolEnabled: boolean;
@@ -56,6 +57,10 @@ const form = reactive<ConnectionFormState>({} as ConnectionFormState);
 const errors = reactive<Record<string, string>>({});
 const busy = ref(false);
 const advancedOpen = ref(false);
+const compatibilityOptions = [
+  { key: "rdpTls10Compat", label: "兼容 TLS 1.0", placement: "top", help: "仅当旧设备需要 TLS 1.0 才能连接时开启。开启后，此连接将允许使用较弱的加密协议。" },
+  { key: "legacyTextEnabled", label: "旧式文本兼容", placement: "bottom", help: "在远端旧软件中复制粘贴文字出现乱码时开启，并选择与软件匹配的编码。简体中文通常选 CP936。" },
+] as const;
 const credentialModes = [
   { value: "prompt", label: "连接时输入" },
   { value: "existing", label: "使用已有" },
@@ -121,6 +126,7 @@ function blankForm(): ConnectionFormState {
     notes: "",
     favorite: false,
     wallpaper: loadWallpaper(),
+    rdpTls10Compat: false,
     legacyTextEnabled: false,
     rdpLegacyTextEncoding: "CP936",
     wolEnabled: false,
@@ -130,7 +136,8 @@ function blankForm(): ConnectionFormState {
 }
 
 function resetForm() {
-  advancedOpen.value = Boolean(props.connection?.settings?.rdpLegacyTextEncoding);
+  const settings = props.connection?.settings;
+  advancedOpen.value = Boolean(settings?.rdpLegacyTextEncoding || settings?.rdpTls10Compat);
   Object.keys(errors).forEach((key) => delete errors[key]);
   clearLogin();
   authMode.value = "prompt";
@@ -141,6 +148,7 @@ function resetForm() {
       tags: Array.isArray(props.connection.tags)
         ? props.connection.tags.join(", ")
         : "",
+      rdpTls10Compat: Boolean(settings?.rdpTls10Compat),
       legacyTextEnabled: Boolean(props.connection.settings?.rdpLegacyTextEncoding),
       rdpLegacyTextEncoding: props.connection.settings?.rdpLegacyTextEncoding || "CP936",
       icon: props.connection.settings?.icon || "auto",
@@ -234,13 +242,13 @@ async function submit() {
   <BaseModal
     :open="open"
     :title="connection ? '编辑连接' : '新建连接'"
-    size="lg"
+    :max-width="720"
     @close="!busy && emit('close')"
   >
     <el-form
       :model="form"
       label-position="left"
-      label-width="96px"
+      label-width="var(--connection-label-width)"
       class="connection-form"
       @submit.prevent="submit"
     >
@@ -271,7 +279,7 @@ async function submit() {
             </el-option>
           </el-select>
         </el-form-item>
-        <el-form-item class="secondary-field" label="所属分组" label-width="64px">
+        <el-form-item class="secondary-field" label="所属分组" label-width="calc(4em + 8px)">
           <el-select
             v-model="form.groupId"
             class="w-full"
@@ -298,7 +306,7 @@ async function submit() {
             spellcheck="false"
           />
         </el-form-item>
-        <el-form-item class="secondary-field" label="端口" label-width="64px" :error="errors.port">
+        <el-form-item class="secondary-field" label="端口" label-width="calc(4em + 8px)" :error="errors.port">
           <el-input
             v-model="form.port"
             type="number"
@@ -375,7 +383,7 @@ async function submit() {
         <el-form-item label="网络唤醒">
           <el-switch v-model="form.wolEnabled" aria-label="启用网络唤醒" />
         </el-form-item>
-        <el-form-item v-if="form.protocol === 'RDP'" class="secondary-field" label="桌面壁纸" label-width="64px">
+        <el-form-item v-if="form.protocol === 'RDP'" class="secondary-field" label="桌面壁纸" label-width="calc(4em + 8px)">
           <el-switch v-model="form.wallpaper" aria-label="显示桌面壁纸" />
         </el-form-item>
       </div>
@@ -393,7 +401,7 @@ async function submit() {
             spellcheck="false"
           />
         </el-form-item>
-        <el-form-item class="secondary-field" label="广播地址" label-width="64px">
+        <el-form-item class="secondary-field" label="广播地址" label-width="calc(4em + 8px)">
           <el-input
             v-model="form.wolBroadcast"
             class="font-mono"
@@ -412,19 +420,19 @@ async function submit() {
             <ChevronRight :size="14" :class="{ 'rotate-90': advancedOpen }" aria-hidden="true" />
             高级设置
           </button>
-          <el-popover trigger="click" placement="top-start" :width="248"
-            content="如果在远程桌面的旧软件中复制粘贴文字时出现乱码，可开启「旧式文本兼容」，并按远端软件使用的语言选择编码。简体中文通常选 CP936。">
-            <template #reference>
-              <button type="button" aria-label="高级设置说明"
-                class="inline-flex h-7 w-7 items-center justify-center rounded text-muted hover:text-ink">
-                <CircleHelp :size="16" aria-hidden="true" />
-              </button>
-            </template>
-          </el-popover>
         </div>
         <div v-if="advancedOpen" class="mt-3 space-y-2">
-          <el-form-item label="旧式文本兼容">
-            <el-switch v-model="form.legacyTextEnabled" aria-label="旧式文本兼容" />
+          <el-form-item v-for="option in compatibilityOptions" :key="option.key" :label="option.label">
+            <el-switch v-model="form[option.key]" :aria-label="option.label" />
+            <el-popover trigger="click" :placement="option.placement" width="min(288px, calc(100vw - 32px))">
+              <template #reference>
+                <button type="button" :aria-label="option.label + '说明'"
+                  class="ml-1 inline-flex h-7 w-7 items-center justify-center rounded text-muted hover:text-ink">
+                  <CircleHelp :size="15" aria-hidden="true" />
+                </button>
+              </template>
+              <p class="compatibility-help">{{ option.help }}</p>
+            </el-popover>
           </el-form-item>
           <el-form-item v-if="form.legacyTextEnabled" label="旧格式编码">
             <el-select v-model="form.rdpLegacyTextEncoding" aria-label="旧格式编码">
@@ -470,6 +478,17 @@ async function submit() {
 </template>
 
 <style scoped>
+.compatibility-help {
+  color: var(--text-2);
+  font-size: calc(12px * var(--ui-font-scale, 1));
+  font-weight: clamp(100, calc(400 + var(--ui-weight-offset, 0)), 900);
+  line-height: 1.6;
+}
+
+.connection-form {
+  --connection-label-width: max(96px, calc(6.4em + 12px));
+}
+
 .connection-fields {
   display: grid;
   grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
@@ -507,7 +526,7 @@ async function submit() {
   }
 
   .relay-dialog .connection-form.el-form--label-left :deep(.el-form-item__label) {
-    width: 84px !important;
+    width: max(84px, calc(6.4em + 8px)) !important;
     height: 32px;
     align-items: center;
     line-height: 1.3;

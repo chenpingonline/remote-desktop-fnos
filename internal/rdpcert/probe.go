@@ -28,7 +28,7 @@ type Info struct {
 }
 
 // Probe uses the private guacd socket. No account or password is included.
-func Probe(ctx context.Context, engine, host string, port int, roots *x509.CertPool) (Info, error) {
+func Probe(ctx context.Context, engine, host string, port int, tls10Compat bool, roots *x509.CertPool) (Info, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	conn, err := guac.DialContext(ctx, engine)
@@ -41,6 +41,9 @@ func Probe(ctx context.Context, engine, host string, port int, roots *x509.CertP
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
 	params := map[string]string{"hostname": host, "port": strconv.Itoa(port), "security": "any", "cert-fingerprints": "inspect-only", "disable-audio": "true"}
+	if tls10Compat {
+		params["tls10-compat"] = "true"
+	}
 	decoder, err := guac.Handshake(conn, "rdp", params, 800, 600, 96, "UTC")
 	if err != nil {
 		return Info{}, fmt.Errorf("无法启动 RDP 安全检查")

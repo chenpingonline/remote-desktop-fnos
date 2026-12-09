@@ -227,6 +227,9 @@ func params(s *Session) map[string]string {
 		p["height"] = strconv.Itoa(s.Display.Height)
 		p["dpi"] = strconv.Itoa(s.Display.DPI)
 		p["security"] = "any"
+		if s.Config.Settings.RDPTLS10Compat {
+			p["tls10-compat"] = "true"
+		}
 		if s.LegacyRDPConfirmed {
 			p["cert-fingerprints"] = "allow-legacy-once"
 		} else {

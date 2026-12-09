@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import {
+  BookOpen,
   History,
   KeyRound,
   LogOut,
@@ -24,7 +25,10 @@ const navItems = computed(() => [
   { label: '网络唤醒', to: '/wol', name: 'wol', icon: Zap },
 ])
 
-const accountItem = { label: '设置', to: '/settings', name: 'settings', icon: Settings2 }
+const accountItems = [
+  { label: '设置', to: '/settings', name: 'settings', icon: Settings2 },
+  { label: '使用手册', to: '/manual', name: 'manual', icon: BookOpen },
+]
 
 function openSearch() {
   toggleSidebar(false)
@@ -38,7 +42,7 @@ function openSearch() {
     :class="ui.sidebarOpen ? 'translate-x-0' : '-translate-x-full'"
     aria-label="主导航"
   >
-    <nav class="relative flex-1 px-2.5 pb-2.5 pt-3.5 nav:pt-0" aria-label="主导航">
+    <nav class="relative min-h-0 flex-1 overflow-y-auto px-2.5 pb-2.5 pt-3.5 nav:pt-0" aria-label="主导航">
       <button
         type="button"
         class="mb-2.5 flex h-9 w-full items-center gap-2 rounded-[9px] border border-sidebar-line bg-sidebar-soft/80 px-2.5 text-[12px] text-sidebar-faint transition hover:border-line-strong hover:bg-sidebar-hover hover:text-sidebar-text"
@@ -83,8 +87,10 @@ function openSearch() {
       <div class="my-3 border-t border-sidebar-line"></div>
 
       <RouterLink
+        v-for="accountItem in accountItems"
+        :key="accountItem.name"
         :to="accountItem.to"
-        class="group relative flex h-11 items-center gap-2.5 rounded-[9px] px-2 text-ui-13 font-medium tracking-[0.01em] transition nav:h-9"
+        class="group relative mb-1.5 flex h-11 items-center gap-2.5 rounded-[9px] px-2 text-ui-13 font-medium tracking-[0.01em] transition nav:h-9"
         :class="route.name === accountItem.name
           ? 'bg-sidebar-active text-sidebar-text'
           : 'text-sidebar-text hover:bg-sidebar-hover'"
@@ -95,9 +101,11 @@ function openSearch() {
           v-if="route.name === accountItem.name"
           class="absolute -left-[11px] bottom-2 top-2 w-0.5 rounded-sm bg-sidebar-icon"
         ></span>
-        <Settings2
+        <component
+          :is="accountItem.icon"
           :size="16"
           :stroke-width="1.8"
+          class="flex-none"
           :class="route.name === accountItem.name ? 'text-sidebar-icon' : 'opacity-80'"
         />
         <span>{{ accountItem.label }}</span>

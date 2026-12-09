@@ -1,7 +1,8 @@
-import { expect, test } from '@playwright/test';
+import { devices, expect, test } from '@playwright/test';
 
 test.use({
   channel: 'chrome',
+  userAgent: devices['iPhone SE'].userAgent,
   hasTouch: true,
   isMobile: true,
   viewport: { width: 320, height: 700 },

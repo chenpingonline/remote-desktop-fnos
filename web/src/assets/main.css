@@ -3,6 +3,7 @@
 @tailwind utilities;
 
 :root {
+  --workspace-footer-height: 36px;
   /* 默认浅色配色：中性白 */
   --bg: #f4f5f6;
   --surface: #ffffff;
@@ -694,6 +695,88 @@ body,
   line-height: 1.45;
 }
 
+.el-pagination {
+  --el-pagination-bg-color: transparent;
+  --el-pagination-button-bg-color: transparent;
+  --el-pagination-button-disabled-bg-color: transparent;
+  --el-pagination-hover-color: var(--text);
+  --el-pagination-text-color: var(--text-2);
+  --el-pagination-font-size: calc(11.5px * var(--ui-font-scale, 1));
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.el-pagination .el-pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.el-pagination button,
+.el-pagination .el-pager li {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 26px;
+  margin: 0;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: calc(11.5px * var(--ui-font-scale, 1));
+  font-weight: clamp(100, calc(550 + var(--ui-weight-offset, 0)), 900);
+  line-height: 1;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.el-pagination .btn-prev,
+.el-pagination .btn-next {
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--text-2);
+  padding: 0;
+}
+
+.el-pagination .btn-prev:hover:not(:disabled),
+.el-pagination .btn-next:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.el-pagination .btn-prev:disabled,
+.el-pagination .btn-next:disabled {
+  border-color: var(--border);
+  background: transparent;
+  color: var(--text-3);
+  opacity: 0.45;
+}
+
+.el-pagination .el-pager li:hover:not(.is-active) {
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.el-pagination .el-pager li.is-active {
+  border-color: var(--el-color-primary);
+  background: var(--el-color-primary);
+  color: #ffffff;
+  font-weight: clamp(100, calc(700 + var(--ui-weight-offset, 0)), 900);
+}
+
+html[data-theme='dark'] .el-pagination .el-pager li.is-active {
+  color: #0b1711;
+}
+
 .el-tag {
   --el-tag-border-radius: 6px;
   --el-tag-font-size: var(--el-font-size-extra-small);
@@ -1043,6 +1126,10 @@ body,
 }
 
 @media (width < 980px) {
+  .app-body:has(> footer, > #settings-footer > footer) {
+    padding-bottom: var(--workspace-footer-height);
+  }
+
   html {
     scrollbar-gutter: stable;
   }

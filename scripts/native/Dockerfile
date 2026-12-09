@@ -40,7 +40,8 @@ RUN make -j4 && make install
 RUN grep -Fq 'syslog(priority, "%s", message);' src/guacd/log.c && sed -i 's/syslog(priority, "%s", message);/\/\* Host syslog disabled: owned supervisor filters stderr. \*\/ (void)priority;/' src/guacd/log.c && make -C src/guacd -j4 && make -C src/guacd install
 COPY rdp-certificate-probe.c src/protocols/rdp/rdp-certificate-probe.c
 COPY patch-certificate-verifier.py /tmp/patch-certificate-verifier.py
-RUN python3 /tmp/patch-certificate-verifier.py && make -C src/protocols/rdp -j4 && make -C src/protocols/rdp install
+COPY patch-tls10-compat.py /tmp/patch-tls10-compat.py
+RUN python3 /tmp/patch-certificate-verifier.py && python3 /tmp/patch-tls10-compat.py && make -C src/protocols/rdp -j4 && make -C src/protocols/rdp install
 COPY patch-display-scaling.py /tmp/patch-display-scaling.py
 RUN python3 /tmp/patch-display-scaling.py && make -C src/protocols/rdp -j4 && make -C src/protocols/rdp install
 COPY patch-vnc-password-auth.py /tmp/patch-vnc-password-auth.py
@@ -51,7 +52,8 @@ COPY patch-nla-account-auth.py /tmp/patch-nla-account-auth.py
 RUN python3 /tmp/patch-nla-account-auth.py && make -C src/protocols/rdp -j4 && make -C src/protocols/rdp install
 COPY file-clipboard.c src/protocols/rdp/channels/file-clipboard.c
 COPY patch-file-clipboard.py /tmp/patch-file-clipboard.py
-RUN python3 /tmp/patch-file-clipboard.py && make -C src/protocols/rdp -j4 LIBS="$(pkg-config --libs icu-uc)" && make -C src/protocols/rdp install
+COPY rdp-horizontal-wheel.patch /tmp/rdp-horizontal-wheel.patch
+RUN python3 /tmp/patch-file-clipboard.py && patch -p1 < /tmp/rdp-horizontal-wheel.patch && make -C src/protocols/rdp -j4 LIBS="$(pkg-config --libs icu-uc)" && make -C src/protocols/rdp install
 COPY vnc-clipboard-write.patch /tmp/vnc-clipboard-write.patch
 RUN patch -p1 < /tmp/vnc-clipboard-write.patch && make -C src/protocols/vnc -j4 && make -C src/protocols/vnc install
 RUN mkdir -p /out/bin /out/lib /out/licenses && cp /opt/remote-desktop/sbin/guacd /out/bin/ && cp -aL /opt/remote-desktop/lib/*.so* /out/lib/ && cp LICENSE /out/licenses/Guacamole-LICENSE && cp NOTICE /out/licenses/Guacamole-NOTICE && dpkg-query -W > /out/dependencies.tsv && \

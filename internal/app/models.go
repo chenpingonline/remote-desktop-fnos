@@ -18,6 +18,7 @@ type User struct {
 	CSRF   string `json:"csrfToken"`
 }
 type Settings struct {
+	RDPTLS10Compat        bool   `json:"rdpTls10Compat,omitempty"`
 	RDPLegacyTextEncoding string `json:"rdpLegacyTextEncoding,omitempty"`
 	VNCClipboardEncoding  string `json:"vncClipboardEncoding,omitempty"`
 	FileClipboard         *bool  `json:"fileClipboard,omitempty"`

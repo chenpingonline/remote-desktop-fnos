@@ -23,7 +23,9 @@ import "../assets/native-desktop.css";
 
 import { localSessionFor, sessionNeedsReconnect } from "../local-sessions";
 
-type Flow = ProgressState & { inspection?: CertificateInspection };
+defineProps<{ footerVisible?: boolean }>();
+
+type Flow = ProgressState & { inspection?: CertificateInspection; resolutionMode?: string };
 const sessions = ref<
   {
     id: string;
@@ -35,6 +37,7 @@ const sessions = ref<
     vncClipboardEncoding?: string;
     fileClipboard: boolean;
     renderMode: RenderMode;
+    resolutionMode: string;
     wallpaper: boolean;
     status: string;
     progress: Flow;
@@ -128,6 +131,7 @@ async function start(
   flow.mode = "running";
   flow.error = "";
   const renderMode = loadRenderMode(c.protocol);
+  const resolutionMode = flow.resolutionMode ?? loadResolutionMode(c.protocol);
   const wallpaper = sessionWallpapers.get(c.id) ?? c.settings?.wallpaper ?? loadWallpaper();
   const s = await api("/sessions", "POST", {
     renderMode,
@@ -140,7 +144,7 @@ async function start(
         host.value?.clientWidth || innerWidth,
         host.value?.clientHeight || innerHeight - 44,
         loadDisplayScale(c.protocol),
-        loadResolutionMode(c.protocol),
+        resolutionMode,
         renderMode,
       ),
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -152,6 +156,7 @@ async function start(
   sessions.value.push({
     id: s.id,
     renderMode,
+    resolutionMode,
     wallpaper,
     status: "连接中",
     name: c.name,
@@ -233,7 +238,7 @@ async function prepareConnection(c: any, flow: Flow) {
     await authorized(c, result.check, result.expiresAt, flow);
   } else await authorized(c, "", "", flow);
 }
-async function connect() {
+async function connect(resolutionMode?: string) {
   if (busy.value || !ui.remote.connection?.id) return;
   const existing = localSessionFor(sessions.value, ui.remote.connection.id);
   if (existing && !sessionNeedsReconnect(existing.status)) {
@@ -244,6 +249,7 @@ async function connect() {
   const flow: Flow = reactive({
     token: ++generation,
     connection: c,
+    resolutionMode,
     step: c.protocol === "rdp" ? 0 : 1,
     mode: "running",
     error: "",
@@ -292,7 +298,7 @@ async function temporaryConnect() {
   ) {
     login.password = "";
     loginOpen.value = false;
-    await connect();
+    await connect(context.flow.resolutionMode);
     return;
   }
   busy.value = true;
@@ -405,7 +411,7 @@ async function retry() {
   ui.remote.connection = { ...c };
   ui.remote.open = true;
   await nextTick();
-  await connect();
+  await connect(flow.resolutionMode);
 }
 async function returnManage() {
   await exitFullscreen();
@@ -439,7 +445,7 @@ function tabKey(event: KeyboardEvent, index: number) {
   nextTick(() => document.getElementById(`remote-tab-${active.value}`)?.focus());
 }
 const reconnecting = new Set<string>();
-async function reconnect(connectionId: string, id: string, wallpaper?: boolean, clipboardChanges?: ClipboardChanges) {
+async function reconnect(connectionId: string, id: string, wallpaper?: boolean, clipboardChanges?: ClipboardChanges, resolutionMode?: string) {
   if (wallpaper !== undefined) sessionWallpapers.set(connectionId, wallpaper);
   if (reconnecting.has(connectionId)) return;
   reconnecting.add(connectionId);
@@ -451,7 +457,7 @@ async function reconnect(connectionId: string, id: string, wallpaper?: boolean, 
     ui.remote.connection = { ...c };
     ui.remote.open = true;
     await nextTick();
-    await connect();
+    await connect(resolutionMode);
   } catch (e) { fail(e); } finally { reconnecting.delete(connectionId); }
 }
 async function openRequestedConnection() {
@@ -514,7 +520,8 @@ onBeforeUnmount(() => {
     <button
       v-if="sessions.length && !ui.remote.open"
       type="button"
-      class="group fixed bottom-4 right-4 z-[100] flex max-w-[min(320px,calc(100vw-32px))] items-center gap-2.5 rounded-full border border-line-strong bg-surface/95 py-2 pl-3 pr-3.5 text-sm font-semibold text-ink shadow-float backdrop-blur-md transition duration-200 hover:-translate-y-0.5 hover:border-ink/40"
+      class="group fixed right-4 z-[100] flex max-w-[min(320px,calc(100vw-32px))] items-center gap-2.5 rounded-full border border-line-strong bg-surface/95 py-2 pl-3 pr-2.5 text-sm font-semibold text-ink shadow-float backdrop-blur-md transition duration-200 hover:-translate-y-0.5 hover:border-ink/40"
+      :class="footerVisible ? 'bottom-[calc(1rem+var(--workspace-footer-height))]' : 'bottom-4'"
       :aria-label="`返回远程会话 · ${sessions.length}`"
       @click="ui.remote.open = true"
     >
@@ -528,11 +535,11 @@ onBeforeUnmount(() => {
           :class="activeSession?.status === '已连接' ? 'bg-success' : 'bg-warning'"
         ></span>
       </span>
-      <span class="truncate text-[13px]">{{
+      <span class="truncate text-[13px] leading-none">{{
         activeSession ? `返回 ${activeSession.name}` : "返回远程会话"
       }}</span>
       <span
-        class="grid h-5 min-w-[20px] flex-none place-items-center rounded-full bg-accent px-1.5 text-[11px] font-bold tabular-nums text-accent-ink"
+        class="inline-flex h-5 min-w-[20px] flex-none items-center justify-center rounded-full bg-accent px-1 text-center text-[11px] font-bold leading-none tabular-nums text-accent-ink"
         >{{ sessions.length }}</span
       >
     </button>
@@ -552,10 +559,10 @@ onBeforeUnmount(() => {
                 <span class="remote-session-status" :data-state="s.status === '已连接' ? 'connected' : ['连接失败', '已中断', '已断开'].includes(s.status) ? 'disconnected' : 'connecting'" aria-hidden="true"/><span>{{ s.name }}</span>
               </button>
               <button class="remote-tab-close" :aria-label="'断开并关闭会话 ' + s.name" :title="'断开并关闭 ' + s.name"
-                :disabled="ending || !!pendingFlow" @click="closeSession(s.id)"><X :size="14" aria-hidden="true"/></button>
+                :disabled="ending || !!pendingFlow" @click="closeSession(s.id)"><X :size="13" aria-hidden="true"/></button>
             </div>
           </nav>
-          <button class="remote-header-button remote-new-session" aria-label="新建连接" title="返回管理选择其他电脑，现有会话保持连接" @click="returnManage"><Plus :size="18" aria-hidden="true"/></button>
+          <button class="remote-header-button remote-new-session" aria-label="新建连接" title="返回管理选择其他电脑，现有会话保持连接" @click="returnManage"><Plus :size="16" aria-hidden="true"/></button>
           <span v-if="busy" class="remote-connecting" role="status">正在连接…</span>
           <span v-else-if="!sessions.length" class="remote-connecting">{{ error || '等待连接' }}</span>
         </div>
@@ -589,10 +596,11 @@ onBeforeUnmount(() => {
           :vnc-clipboard-encoding="s.vncClipboardEncoding"
           :file-clipboard="s.fileClipboard"
           :render-mode="s.renderMode"
+          :initial-resolution-mode="s.resolutionMode"
           :wallpaper="s.wallpaper"
           @status-change="sessionStatus(s.id, $event)"
           @close="closeSession(s.id)"
-          @reconnect="(wallpaper, changes) => reconnect(s.connectionId, s.id, wallpaper, changes)"
+          @reconnect="(wallpaper, changes, mode) => reconnect(s.connectionId, s.id, wallpaper, changes, mode)"
           @progress="(stage, message) => desktopProgress(s.id, stage, message)"
         />
         <ConnectionProgress

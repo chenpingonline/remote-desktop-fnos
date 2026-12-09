@@ -54,7 +54,7 @@ func (a *App) inspectCertificate(ctx context.Context, c Connection) (rdpcert.Inf
 	if a.cfg.CertificateProbe != nil {
 		return a.cfg.CertificateProbe(ctx, c)
 	}
-	return rdpcert.Probe(ctx, a.cfg.Guacd, c.Host, c.Port, a.certificateRoots)
+	return rdpcert.Probe(ctx, a.cfg.Guacd, c.Host, c.Port, c.Settings.RDPTLS10Compat, a.certificateRoots)
 }
 func sameTarget(a, b Connection) bool {
 	return strings.EqualFold(a.Host, b.Host) && a.Port == b.Port && a.Version == b.Version && a.Protocol == b.Protocol

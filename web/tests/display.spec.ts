@@ -10,6 +10,14 @@ async function selectResolution(page: Page, label: string) {
   await page.getByRole('combobox', { name: '分辨率', exact: true }).click();
   await page.getByRole('option', { name: label, exact: true }).click();
 }
+test('a narrow desktop browser hides the software keyboard', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.goto(preview + '?workspace&rdp');
+  await expect(page.getByRole('tab', { selected: true })).toHaveAccessibleName(/已连接/);
+  await expect(page.getByRole('button', { name: '键盘', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('textbox', { name: '远程键盘输入' })).toHaveCount(0);
+});
+
 test('Retina renders native pixels and stages content DPI until explicit reconnect', async ({ page }) => {
   await page.goto(preview);
   await expect.poll(() => page.evaluate(() => (window as any).__displayRequests.length)).toBe(1);
@@ -42,14 +50,34 @@ test('rapid resolution changes wait for acknowledgement and retain only latest s
   expect(await page.evaluate(() => (window as any).__displayRequests.map((r: any) => r.width))).toEqual([2400, 2560]);
   await expect(page.getByLabel('实际分辨率')).toHaveText('2560 × 1440');
 });
-test('unacknowledged resize stops without resend storm and offers reconnect', async ({ page }) => {
+test('unacknowledged automatic resize stops and offers manual reconnect', async ({ page }) => {
   await page.goto(preview + '?ignore-resize');
   await settings(page);
   await expect(page.getByLabel('实际分辨率')).toContainText('远端未确认', { timeout: 12000 });
   await expect(page.getByRole('button', { name: '重新连接并应用', exact: true })).toBeEnabled();
-  await selectResolution(page, '1920 × 1080');
-  await page.waitForTimeout(2000);
   expect(await page.evaluate(() => (window as any).__displayRequests.length)).toBe(1);
+});
+
+test('a manually selected resolution reconnects once if the remote ignores the online update', async ({ page }) => {
+  await page.goto(preview + '?workspace&rdp&ignore-resize');
+  await page.getByRole('button', { name: '会话设置', exact: true }).click();
+  await selectResolution(page, '1280 × 720');
+  await expect(page.getByLabel('实际分辨率')).toContainText('正在调整分辨率');
+  await expect.poll(() => page.evaluate(() => (window as any).__createdSessions.length), { timeout: 12000 }).toBe(2);
+  expect(await page.evaluate(() => (window as any).__createdSessions.at(-1).display)).toMatchObject({ width: 1280, height: 720 });
+  expect(await page.evaluate(() => [...new Set((window as any).__deletedSessions)])).toEqual(['design-preview-1']);
+  await page.getByRole('button', { name: '会话设置', exact: true }).click();
+  await expect(page.getByLabel('实际分辨率')).toHaveText('1280 × 720');
+  expect(await page.evaluate(() => (window as any).__displayRequests.map((request: any) => request.width))).toEqual([1280]);
+});
+
+test('an acknowledged manual resolution applies without reconnecting', async ({ page }) => {
+  await page.goto(preview + '?workspace&rdp');
+  await page.getByRole('button', { name: '会话设置', exact: true }).click();
+  await selectResolution(page, '1280 × 720');
+  await expect(page.getByLabel('实际分辨率')).toHaveText('1280 × 720');
+  expect(await page.evaluate(() => (window as any).__createdSessions.length)).toBe(1);
+  expect(await page.evaluate(() => (window as any).__deletedSessions)).toEqual([]);
 });
 
 test('overlay fit has no unscaled overflow and fill covers both dimensions with correct pointer mapping', async ({ page }) => {
