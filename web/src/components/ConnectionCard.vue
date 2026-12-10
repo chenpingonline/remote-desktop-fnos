@@ -263,7 +263,7 @@ function handleCommand(command: string) {
     >
       <div class="flex min-w-0 items-center gap-1.5">
         <span
-          class="inline-flex h-[22px] items-center rounded-[5px] border border-line px-1.5 font-mono text-ui-9.5 font-bold tracking-[0.04em] text-faint"
+          class="inline-flex h-10 items-center rounded-md border border-line px-1.5 font-mono text-ui-9.5 font-bold tracking-[0.04em] text-faint sm:h-7"
           >{{ connection.protocol }}</span
         >
         <template v-if="wol">
@@ -274,7 +274,7 @@ function handleCommand(command: string) {
           >
             <button
               type="button"
-              class="grid h-10 w-10 place-items-center rounded-md border border-line bg-surface text-faint transition hover:border-line-strong hover:bg-soft hover:text-ink disabled:cursor-not-allowed disabled:opacity-35 sm:h-[28px] sm:w-[28px]"
+              class="grid h-10 w-10 place-items-center rounded-md border border-line bg-surface text-faint transition hover:border-line-strong hover:bg-soft hover:text-ink disabled:cursor-not-allowed disabled:opacity-35 sm:h-7 sm:w-7"
               :disabled="connection.status === 'online' || waking"
               :aria-busy="waking"
               aria-label="通过网络唤醒开机"

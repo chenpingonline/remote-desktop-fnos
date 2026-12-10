@@ -255,8 +255,12 @@ const clipboardAttention = ref(false);
 const remoteClipboardTimedOut = ref(false);
 const mobileKeyboardInput = ref<HTMLTextAreaElement>();
 const mobileKeyboardFocused = ref(false);
-let keyboardViewport: Resolution | undefined;
+let keyboardViewport: { size: Resolution; visualHeight: number; occluded: boolean } | undefined;
 let keyboardRestoreTimer: ReturnType<typeof setTimeout> | undefined;
+// Small viewport changes can come from browser chrome rather than the keyboard.
+const keyboardOcclusionHeight = 100;
+const keyboardRestoreTolerance = 48;
+const keyboardSettleTime = 140;
 const mobileInputMarker = "\u200b";
 let mobileComposing = false;
 let committedComposition = "";
@@ -270,29 +274,42 @@ function resetMobileInput() {
   field.setSelectionRange(field.value.length, field.value.length);
 }
 function openMobileKeyboard() {
-  if (status.value !== "已连接" || props.active === false) return;
+  const field = mobileKeyboardInput.value;
+  if (!field || status.value !== "已连接" || props.active === false) return;
   settingsOpen.value = false;
   clipboardOpen.value = false;
-  keyboardViewport ??= viewportSize();
-  // Keep focus inside the tap handler so iOS can show its software keyboard.
+  // A trusted button press can reopen the keyboard even if the browser kept focus.
+  if (document.activeElement === field) field.blur();
+  field.readOnly = false;
   resetMobileInput();
-  mobileKeyboardInput.value?.focus({ preventScroll: true });
+  field.focus({ preventScroll: true });
 }
 function focusMobileKeyboard() {
-  clearTimeout(keyboardRestoreTimer);
-  keyboardViewport ??= viewportSize();
+  const size = viewportSize();
+  cancelKeyboardRestore();
+  if (size && !keyboardViewport) {
+    keyboardViewport = { size, visualHeight: visibleHeight(), occluded: false };
+  }
   mobileKeyboardFocused.value = true;
 }
 function blurMobileKeyboard() {
   mobileKeyboardFocused.value = false;
+  if (mobileKeyboardInput.value) mobileKeyboardInput.value.readOnly = true;
   resetMobileComposition();
-  // The host may finish restoring its height after the input has lost focus.
   viewportSize();
-  if (!keyboardViewport) return;
-  keyboardRestoreTimer = setTimeout(() => {
-    keyboardViewport = undefined;
-    updateViewport();
-  }, 500);
+}
+function returnToCanvas() {
+  mobileKeyboardInput.value?.blur();
+  if (props.active !== false) canvas.value?.focus({ preventScroll: true });
+}
+function operateCanvas(event: PointerEvent) {
+  if (mobileKeyboardFocused.value && event.pointerType === "touch") event.preventDefault();
+  stopKeyboardInput();
+  operateDesktop();
+}
+function preserveKeyboardFocus(event: MouseEvent) {
+  // Let Guacamole receive the mouse event before cancelling the default focus change.
+  if (mobileKeyboardFocused.value) event.preventDefault();
 }
 function resetMobileComposition() {
   mobileComposing = false;
@@ -365,18 +382,55 @@ function release() {
   for (const mapped of new Set(heldModifiers.values())) client?.sendKeyEvent(0, mapped);
   heldModifiers.clear();
 }
+function visibleHeight() {
+  return window.visualViewport?.height ?? window.innerHeight;
+}
+function cancelKeyboardRestore() {
+  clearTimeout(keyboardRestoreTimer);
+  keyboardRestoreTimer = undefined;
+}
 function viewportSize(): Resolution | undefined {
   const width = canvas.value?.clientWidth ?? 0;
   const height = canvas.value?.clientHeight ?? 0;
   if (!width || !height) return; // Inactive tabs have no usable viewport.
   const size = { width, height };
-  if (!keyboardViewport) return size;
+  const before = keyboardViewport;
+  if (!before) return size;
 
-  // A soft keyboard can shrink the canvas in a WebView. Keep the image and
-  // RDP negotiation at the original size while the shorter canvas clips it.
-  if (width === keyboardViewport.width && height < keyboardViewport.height) return keyboardViewport;
-  keyboardViewport = mobileKeyboardFocused.value ? size : undefined;
+  const visualHeight = visibleHeight();
+  if (width !== before.size.width) {
+    cancelKeyboardRestore();
+    keyboardViewport = mobileKeyboardFocused.value ? { size, visualHeight, occluded: false } : undefined;
+    return size;
+  }
+  // The canvas can resize in a WebView, while Safari may resize only the visual viewport.
+  const occlusion = Math.max(before.size.height - height, before.visualHeight - visualHeight);
+  before.occluded ||= occlusion >= keyboardOcclusionHeight;
+  if (before.occluded) {
+    // The viewport can reach its old height briefly while the keyboard and browser chrome settle.
+    if (occlusion <= keyboardRestoreTolerance && keyboardRestoreTimer === undefined) {
+      keyboardRestoreTimer = setTimeout(() => {
+        keyboardRestoreTimer = undefined;
+        keyboardViewport = undefined;
+        mobileKeyboardInput.value?.blur();
+        updateViewport();
+      }, keyboardSettleTime);
+    }
+    return before.size;
+  }
+  if (occlusion > 1) return before.size;
+  if (!mobileKeyboardFocused.value) {
+    keyboardViewport = undefined;
+  } else {
+    before.size = size;
+    before.visualHeight = visualHeight;
+  }
   return size;
+}
+function trackKeyboardViewport() {
+  if (!keyboardViewport) return;
+  cancelKeyboardRestore();
+  viewportSize();
 }
 function fit() {
   if (!client || !canvas.value) return;
@@ -388,12 +442,15 @@ function fit() {
   renderedScale = displayTransform(width, height, d.getWidth(), d.getHeight(), zoom.value);
   // Own the scaled layout bounds. A CSS transform alone leaves the unscaled
   // Guacamole descendants contributing to scrollable overflow.
-  d.scale(1);
+  if (d.getScale() !== 1) d.scale(1);
   const el = d.getElement();
-  el.style.transformOrigin = "0 0";
-  el.style.transform = `scale(${renderedScale.x}, ${renderedScale.y})`;
-  surface.value.style.width = `${Math.min(width, d.getWidth() * renderedScale.x)}px`;
-  if (!["fit", "fill"].includes(zoom.value)) surface.value.style.width = `${d.getWidth() * renderedScale.x}px`;
+  const transform = `scale(${renderedScale.x}, ${renderedScale.y})`;
+  if (el.style.transform !== transform) {
+    el.style.transformOrigin = "0 0";
+    el.style.transform = transform;
+  }
+  const scaledWidth = d.getWidth() * renderedScale.x;
+  surface.value.style.width = `${["fit", "fill"].includes(zoom.value) ? Math.min(width, scaledWidth) : scaledWidth}px`;
   surface.value.style.height = `${d.getHeight() * renderedScale.y}px`;
 }
 function sameResolution(a: Resolution, b?: Resolution) {
@@ -452,6 +509,7 @@ function requestRemoteSize() {
   resizeRetry = setTimeout(requestRemoteSize, 500);
 }
 function updateViewport() {
+  cancelKeyboardRestore();
   nextTick(updateSettingsBounds);
   if (panel.value?.clientWidth && panel.value.clientHeight) panelSize.value = { width: panel.value.clientWidth, height: panel.value.clientHeight };
   fit();
@@ -921,6 +979,7 @@ onMounted(async () => {
   window.addEventListener("blur", leaveWorkspace);
   window.addEventListener("focus", syncLocalClipboard);
   window.addEventListener("resize", updateViewport);
+  window.visualViewport?.addEventListener("resize", trackKeyboardViewport);
   document.addEventListener("fullscreenchange", updateViewport);
   try {
     const t = await api("/sessions/" + props.sessionId + "/ticket", "POST", {});
@@ -1066,7 +1125,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   resetTouchGesture?.();
   closed = true;
-  clearTimeout(keyboardRestoreTimer);
+  cancelKeyboardRestore();
   resetMobileComposition();
   stopFiles();
   clearTimeout(toolsTimer);
@@ -1077,6 +1136,7 @@ onBeforeUnmount(() => {
   clearTimeout(resizeTimer);
   clearTimeout(resizeRetry);
   observer?.disconnect();
+  window.visualViewport?.removeEventListener("resize", trackKeyboardViewport);
   window.removeEventListener("resize", updateViewport);
   document.removeEventListener("fullscreenchange", updateViewport);
   window.removeEventListener("blur", leaveWorkspace);
@@ -1208,18 +1268,19 @@ onBeforeUnmount(() => {
       class="remote-canvas"
       :class="{ 'remote-canvas-fit': zoom === 'fit' || zoom === 'fill' }"
       aria-label="远程桌面画布"
-      @pointerdown="mobileKeyboardFocused && $event.pointerType === 'touch' && $event.preventDefault(); stopKeyboardInput(); operateDesktop()"
+      @pointerdown="operateCanvas"
+      @mousedown="preserveKeyboardFocus"
       @blur="leaveCanvas"
       @focus="syncLocalClipboard"
       @keydown.capture="clipboardShortcut"
       @paste.capture="pasteText"
     ><div ref="surface" class="remote-surface" /></div>
     <textarea v-if="showMobileKeyboard" ref="mobileKeyboardInput" class="mobile-keyboard-input" tabindex="-1"
-      aria-label="远程键盘输入" inputmode="text" enterkeyhint="enter" autocomplete="off"
+      aria-label="远程键盘输入" readonly inputmode="text" enterkeyhint="enter" autocomplete="off"
       autocapitalize="off" autocorrect="off" spellcheck="false"
       @focus="focusMobileKeyboard" @blur="blurMobileKeyboard"
       @input="receiveMobileInput" @compositionstart="mobileComposing = true" @compositionend="commitMobileComposition"
-      @keydown.esc.prevent.stop="mobileKeyboardInput?.blur()" />
+      @keydown.esc.prevent.stop="returnToCanvas" />
     <section v-if="clipboardOpen" :id="clipboardId + '-panel'" class="clipboard" role="dialog" :aria-labelledby="clipboardId + '-title'" aria-modal="false" @keydown.esc.stop.prevent="closeClipboard">
       <div class="clipboard-heading">
         <h2 :id="clipboardId + '-title'">{{ fileClipboard ? '剪贴板' : '文本剪贴板' }}</h2>

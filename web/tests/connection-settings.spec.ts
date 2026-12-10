@@ -3,6 +3,51 @@ import { test, expect } from '@playwright/test';
 test.use({ channel: 'chrome' });
 const preview = process.env.RD_UI_PREVIEW_URL || 'http://127.0.0.1:18081/app/remote-desktop/tests/session-ui-preview.html';
 
+test('an interrupted desktop reconnects in the same tab position without leaving fullscreen', async ({ page }) => {
+  await page.goto(preview + '?workspace&rdp');
+  const workspace = page.getByRole('region', { name: '远程会话工作区' });
+  const tabs = workspace.getByRole('tab');
+  await expect(tabs.first()).toHaveAccessibleName('台式电脑，已连接');
+  await workspace.getByRole('button', { name: '返回管理', exact: true }).click();
+  await page.getByRole('button', { name: '连接另一台电脑' }).click();
+  await expect(tabs.last()).toHaveAccessibleName('MacBook Pro，已连接');
+  await tabs.first().click();
+  await workspace.getByRole('button', { name: '全屏', exact: true }).click();
+  await page.evaluate(() => (window as any).__interruptSession('design-preview-1'));
+
+  const reconnect = workspace.getByRole('button', { name: '重连', exact: true });
+  await expect(reconnect).toBeEnabled();
+  await expect(tabs.first()).toHaveAttribute('aria-selected', 'true');
+  await reconnect.click();
+
+  await expect(tabs.first()).toHaveAccessibleName('台式电脑，已连接');
+  await expect(tabs.first()).toHaveAttribute('aria-selected', 'true');
+  await expect(tabs.last()).toHaveAccessibleName('MacBook Pro，已连接');
+  await expect(tabs).toHaveCount(2);
+  await expect(workspace.getByRole('button', { name: '退出全屏', exact: true })).toBeVisible();
+  await expect(reconnect).toHaveCount(0);
+  expect(await page.evaluate(() => [...new Set((window as any).__deletedSessions)])).toEqual(['design-preview-1']);
+  expect(await page.evaluate(() => (window as any).__createdSessions.map((s: any) => s.connectionId))).toEqual(['preview-0', 'preview-1', 'preview-0']);
+});
+
+test('fullscreen reconnect accepts temporary credentials inside the workspace', async ({ page }) => {
+  await page.goto(preview + '?workspace&rdp&temporary-login');
+  const workspace = page.getByRole('region', { name: '远程会话工作区' });
+  const login = workspace.getByRole('dialog', { name: '远程登录' });
+  const connect = async () => {
+    await login.getByRole('textbox', { name: '远程用户名' }).fill('preview-user');
+    await login.getByRole('button', { name: '连接', exact: true }).click();
+    await expect(workspace.getByRole('tab', { selected: true })).toHaveAccessibleName('台式电脑，已连接');
+  };
+  await connect();
+  await workspace.getByRole('button', { name: '全屏', exact: true }).click();
+  await page.evaluate(() => (window as any).__interruptSession('design-preview-1'));
+  await workspace.getByRole('button', { name: '重连', exact: true }).click();
+  await expect(login).toBeVisible();
+  await connect();
+  await expect(workspace.getByRole('button', { name: '退出全屏', exact: true })).toBeVisible();
+});
+
 test('failed sessions keep picture settings clickable and apply them on reconnect', async ({ page }) => {
   await page.goto(preview + '?workspace&failed');
   await expect(page.getByRole('heading', { name: '远程连接未完成' })).toBeVisible();

@@ -43,9 +43,11 @@ const current = computed(() =>
 );
 let search = "",
   searchTimer: ReturnType<typeof setTimeout> | undefined;
+let anchor: DOMRect | undefined;
 function place() {
   const r = trigger.value?.getBoundingClientRect();
   if (!r) return;
+  anchor = r;
   const width = Math.min(Math.max(r.width, 160), window.innerWidth - 16),
     height = Math.min(props.options.length * 34 + 8, 260),
     below = window.innerHeight - r.bottom - 8,
@@ -79,7 +81,10 @@ function outside(e: PointerEvent) {
     close();
 }
 function onScroll(e: Event) {
-  if (!menu.value?.contains(e.target as Node)) close();
+  if (menu.value?.contains(e.target as Node)) return;
+  const rect = trigger.value?.getBoundingClientRect();
+  // Focusing a partly visible trigger can queue a scroll before it opens.
+  if (!rect || rect.left !== anchor?.left || rect.top !== anchor?.top) close();
 }
 function reveal() {
   nextTick(() =>
@@ -267,7 +272,6 @@ onBeforeUnmount(() => {
   transform: rotate(180deg);
 }
 .select-menu {
-  display: none;
   position: fixed;
   inset: auto;
   margin: 0;
@@ -289,9 +293,9 @@ onBeforeUnmount(() => {
     sans-serif;
   z-index: 1000;
 }
-.select-menu:popover-open,
-.select-menu.fallback.is-open {
-  display: block;
+/* The browser hides native popovers. Only the fallback needs CSS visibility. */
+.select-menu.fallback:not(.is-open) {
+  display: none;
 }
 .select-menu::backdrop {
   background: transparent;

@@ -17,11 +17,14 @@ const textTrace: string[] = [];
 (window as any).__textTrace = textTrace;
 const fileTrace: string[] = [];
 (window as any).__fileTrace = fileTrace;
-const mockConnections = ['台式电脑', 'MacBook Pro', '测试服务器'].map((name, i) => ({ id: `preview-${i}`, name, protocol: new URLSearchParams(location.search).has('rdp') ? 'rdp' : 'vnc', targetOs: 'windows', host: '127.0.0.1', port: 5900, credentialId: 'saved', settings: { clipboard: 'text', fileClipboard: filePreview } }));
+const previewParams = new URLSearchParams(location.search);
+const mockConnections = ['台式电脑', 'MacBook Pro', '测试服务器'].map((name, i) => ({ id: `preview-${i}`, name, protocol: previewParams.has('rdp') ? 'rdp' : 'vnc', targetOs: 'windows', host: '127.0.0.1', port: 5900, credentialId: previewParams.has('temporary-login') ? '' : 'saved', settings: { clipboard: 'text', fileClipboard: filePreview } }));
 const deletedSessions: string[] = [];
 (window as any).__deletedSessions = deletedSessions;
 const createdSessions: any[] = [];
 (window as any).__createdSessions = createdSessions;
+const interruptedSessions = new Set<string>();
+(window as any).__interruptSession = (id: string) => interruptedSessions.add(id);
 let sessionCounter = 0;
 const nativeFetch = window.fetch.bind(window);
 window.fetch = async (input, init) => {
@@ -39,10 +42,13 @@ window.fetch = async (input, init) => {
     }
     else if (path === 'sessions' && init?.method === 'POST') { createdSessions.push(JSON.parse(String(init.body))); data = { id: filePreview ? String(++sessionCounter).padStart(64, "0") : `design-preview-${++sessionCounter}` }; }
     else if (path.endsWith('/certificate')) data = { status: 'trusted', check: 'preview-check', expiresAt: new Date(Date.now()+60000).toISOString() };
+    else if (path === 'ephemeral-credentials') data = { ref: 'preview-credentials' };
     else if (path.endsWith('/ticket')) data = { ticket: 'preview', webSocketPath: `ws://${location.host}/session-preview-tunnel` };
     else if (init?.method === 'DELETE') deletedSessions.push(path.split('/')[1]);
     else if (path.startsWith('sessions/')) data = previewParams.has('failed')
-      ? { state: 'FAILED', endReason: 'CONNECT_TIMEOUT' } : { state: 'ACTIVE' };
+      ? { state: 'FAILED', endReason: 'CONNECT_TIMEOUT' }
+      : interruptedSessions.has(path.split('/')[1])
+        ? { state: 'INTERRUPTED', endReason: 'REMOTE_CONNECTION_FAILED' } : { state: 'ACTIVE' };
     return new Response(JSON.stringify(data), { headers: { 'Content-Type': 'application/json' } });
   }
   if (url.includes('/api/v1/sessions/design-preview')) return new Response(JSON.stringify(url.endsWith('/ticket')
@@ -50,7 +56,6 @@ window.fetch = async (input, init) => {
     : { state: 'ACTIVE' }), { headers: { 'Content-Type': 'application/json' } });
   return nativeFetch(input, init);
 };
-const previewParams = new URLSearchParams(location.search);
 const displayRequests: { width: number; height: number; time: number }[] = [];
 (window as any).__displayRequests = displayRequests;
 const mouseRequests: string[][] = [];

@@ -10,6 +10,41 @@ async function selectResolution(page: Page, label: string) {
   await page.getByRole('combobox', { name: '分辨率', exact: true }).click();
   await page.getByRole('option', { name: label, exact: true }).click();
 }
+
+test('session dropdowns work without Popover support on a narrow screen', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 600 });
+  await page.addInitScript(() => Reflect.deleteProperty(HTMLElement.prototype, 'showPopover'));
+  await page.goto(preview + '?workspace&rdp&theme=dark');
+  await page.getByRole('button', { name: '会话设置', exact: true }).click();
+  // Emulate CSS parsing on browsers that discard selector lists containing :popover-open.
+  await page.evaluate(() => {
+    for (const sheet of document.styleSheets) {
+      for (let index = sheet.cssRules.length - 1; index >= 0; index--) {
+        const rule = sheet.cssRules[index];
+        if (rule instanceof CSSStyleRule && rule.selectorText.includes(':popover-open')) sheet.deleteRule(index);
+      }
+    }
+  });
+  for (const name of ['画质模式', '画面缩放', '分辨率', '键盘映射']) {
+    const trigger = page.getByRole('combobox', { name, exact: true });
+    const menu = page.getByRole('listbox', { name, exact: true });
+    await trigger.click();
+    const selected = menu.getByRole('option', { selected: true });
+    await selected.click();
+    await expect(menu).toBeHidden();
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  }
+  const mapping = page.getByRole('combobox', { name: '键盘映射', exact: true });
+  await mapping.press('Enter');
+  await mapping.press('Home');
+  await mapping.press('Enter');
+  await expect(mapping).toHaveText('沿用本机设置');
+  await mapping.press('Enter');
+  await mapping.press('Escape');
+  await expect(page.getByRole('listbox', { name: '键盘映射', exact: true })).toBeHidden();
+  await expect(page.getByRole('dialog', { name: '会话设置', exact: true })).toBeVisible();
+});
+
 test('a narrow desktop browser hides the software keyboard', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 700 });
   await page.goto(preview + '?workspace&rdp');

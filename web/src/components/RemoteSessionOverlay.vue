@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, reactive, computed, watch, onBeforeUnmount, onMounted, nextTick } from "vue";
-import { X, Plus, Maximize, Minimize, ArrowLeft, Unplug } from "lucide-vue-next";
+import { X, Plus, Maximize, Minimize, ArrowLeft, RotateCw, Unplug } from "lucide-vue-next";
 import Desktop from "../Desktop.vue";
 import CertificateDialog from "./CertificateDialog.vue";
 import BaseModal from "./BaseModal.vue";
@@ -25,7 +25,12 @@ import { localSessionFor, sessionNeedsReconnect } from "../local-sessions";
 
 defineProps<{ footerVisible?: boolean }>();
 
-type Flow = ProgressState & { inspection?: CertificateInspection; resolutionMode?: string };
+type ConnectOptions = {
+  resolutionMode?: string;
+  replaceSessionId?: string;
+  clipboardChanges?: ClipboardChanges;
+};
+type Flow = ProgressState & ConnectOptions & { inspection?: CertificateInspection };
 const sessions = ref<
   {
     id: string;
@@ -153,7 +158,7 @@ async function start(
     await api("/sessions/" + s.id, "DELETE").catch(() => {});
     return;
   }
-  sessions.value.push({
+  const session = {
     id: s.id,
     renderMode,
     resolutionMode,
@@ -167,7 +172,10 @@ async function start(
     vncClipboardEncoding: c.settings.vncClipboardEncoding,
     clipboard: c.settings.clipboard === "text",
     progress: flow,
-  });
+  };
+  const index = sessions.value.findIndex(item => item.id === flow.replaceSessionId);
+  if (index === -1) sessions.value.push(session);
+  else sessions.value.splice(index, 1, session);
   active.value = s.id;
   pendingFlow.value = null;
   loginOpen.value = false;
@@ -238,18 +246,24 @@ async function prepareConnection(c: any, flow: Flow) {
     await authorized(c, result.check, result.expiresAt, flow);
   } else await authorized(c, "", "", flow);
 }
-async function connect(resolutionMode?: string) {
-  if (busy.value || !ui.remote.connection?.id) return;
-  const existing = localSessionFor(sessions.value, ui.remote.connection.id);
-  if (existing && !sessionNeedsReconnect(existing.status)) {
+async function connect(
+  connectionId = ui.remote.connection?.id,
+  { resolutionMode, replaceSessionId, clipboardChanges }: ConnectOptions = {},
+) {
+  if (busy.value || !connectionId) return;
+  const existing = localSessionFor(sessions.value, connectionId);
+  if (!replaceSessionId && existing && !sessionNeedsReconnect(existing.status)) {
     active.value = existing.id;
     return;
   }
-  const c = rawConnection(ui.remote.connection.id);
+  const c = rawConnection(connectionId);
+  ui.remote.connection = { ...c };
   const flow: Flow = reactive({
     token: ++generation,
     connection: c,
     resolutionMode,
+    replaceSessionId,
+    clipboardChanges,
     step: c.protocol === "rdp" ? 0 : 1,
     mode: "running",
     error: "",
@@ -262,7 +276,20 @@ async function connect(resolutionMode?: string) {
   busy.value = true;
   error.value = "";
   try {
-    await prepareConnection(c, flow);
+    if (clipboardChanges) {
+      await saveClipboardSettings(connectionId, clipboardChanges);
+      if (!valid(flow)) return;
+      flow.clipboardChanges = undefined;
+      flow.connection = rawConnection(connectionId);
+    }
+    if (replaceSessionId) {
+      await api("/sessions/" + replaceSessionId, "DELETE").catch(e => {
+        if (!(e instanceof ApiError) || e.status !== 404) throw e;
+      });
+      if (!valid(flow)) return;
+      sessionStatus(replaceSessionId, "已断开");
+    }
+    await prepareConnection(flow.connection, flow);
   } catch (e) {
     fail(e, flow);
   } finally {
@@ -298,7 +325,7 @@ async function temporaryConnect() {
   ) {
     login.password = "";
     loginOpen.value = false;
-    await connect(context.flow.resolutionMode);
+    await connect(context.connection.id, context.flow);
     return;
   }
   busy.value = true;
@@ -400,18 +427,15 @@ async function cancelProgress() {
 }
 async function retry() {
   const flow = visibleProgress.value;
-  if (!flow) return;
-  const c = rawConnection(flow.connection.id);
+  if (!flow || busy.value) return;
   const session = sessions.value.find((s) => s.progress.token === flow.token);
-  if (session) {
-    flow.mode = "cancelled";
-    await end(session.id);
-  }
-  clearPending();
-  ui.remote.connection = { ...c };
-  ui.remote.open = true;
-  await nextTick();
-  await connect(flow.resolutionMode);
+  try {
+    await connect(flow.connection.id, {
+      resolutionMode: flow.resolutionMode,
+      replaceSessionId: session?.id ?? flow.replaceSessionId,
+      clipboardChanges: flow.clipboardChanges,
+    });
+  } catch (e) { fail(e); }
 }
 async function returnManage() {
   await exitFullscreen();
@@ -444,21 +468,12 @@ function tabKey(event: KeyboardEvent, index: number) {
   active.value = sessions.value[next]!.id;
   nextTick(() => document.getElementById(`remote-tab-${active.value}`)?.focus());
 }
-const reconnecting = new Set<string>();
 async function reconnect(connectionId: string, id: string, wallpaper?: boolean, clipboardChanges?: ClipboardChanges, resolutionMode?: string) {
+  if (busy.value || ending.value || pendingFlow.value) return;
   if (wallpaper !== undefined) sessionWallpapers.set(connectionId, wallpaper);
-  if (reconnecting.has(connectionId)) return;
-  reconnecting.add(connectionId);
   try {
-    if (clipboardChanges) await saveClipboardSettings(connectionId, clipboardChanges);
-    const c = rawConnection(connectionId);
-    if (!(await end(id))) return;
-    clearPending();
-    ui.remote.connection = { ...c };
-    ui.remote.open = true;
-    await nextTick();
-    await connect(resolutionMode);
-  } catch (e) { fail(e); } finally { reconnecting.delete(connectionId); }
+    await connect(connectionId, { replaceSessionId: id, resolutionMode, clipboardChanges });
+  } catch (e) { fail(e); }
 }
 async function openRequestedConnection() {
   const connectionId = ui.remote.connection?.id;
@@ -556,7 +571,7 @@ onBeforeUnmount(() => {
               <button :id="`remote-tab-${s.id}`" role="tab" :aria-selected="active === s.id" :aria-controls="`remote-panel-${s.id}`"
                 :tabindex="active === s.id ? 0 : -1" :disabled="!!pendingFlow" :title="s.name + ' · ' + s.status" :aria-label="s.name + '，' + s.status"
                 @click="active = s.id" @keydown="tabKey($event, index)">
-                <span class="remote-session-status" :data-state="s.status === '已连接' ? 'connected' : ['连接失败', '已中断', '已断开'].includes(s.status) ? 'disconnected' : 'connecting'" aria-hidden="true"/><span>{{ s.name }}</span>
+                <span class="remote-session-status" :data-state="s.status === '已连接' ? 'connected' : sessionNeedsReconnect(s.status) ? 'disconnected' : 'connecting'" aria-hidden="true"/><span>{{ s.name }}</span>
               </button>
               <button class="remote-tab-close" :aria-label="'断开并关闭会话 ' + s.name" :title="'断开并关闭 ' + s.name"
                 :disabled="ending || !!pendingFlow" @click="closeSession(s.id)"><X :size="13" aria-hidden="true"/></button>
@@ -573,7 +588,12 @@ onBeforeUnmount(() => {
           </button>
           <span class="remote-header-divider" aria-hidden="true"/>
           <button class="remote-header-button" aria-label="返回管理" title="返回管理，保留所有已连接会话" @click="returnManage"><ArrowLeft :size="16" aria-hidden="true"/></button>
-          <button class="remote-header-button remote-disconnect" aria-label="断开当前会话" title="断开当前会话"
+          <button v-if="activeSession && sessionNeedsReconnect(activeSession.status)" type="button"
+            class="remote-header-button remote-reconnect" title="重连当前会话"
+            :disabled="busy || ending || !!pendingFlow" @click="reconnect(activeSession.connectionId, activeSession.id)">
+            <RotateCw :size="16" aria-hidden="true"/>重连
+          </button>
+          <button v-else class="remote-header-button remote-disconnect" aria-label="断开当前会话" title="断开当前会话"
             :disabled="!active || ending || !!pendingFlow" @click="closeSession(active)"><Unplug :size="16" aria-hidden="true"/></button>
         </div>
       </header>
@@ -614,20 +634,20 @@ onBeforeUnmount(() => {
           @resume="resume"
         />
       </div>
+      <div v-if="certificate" class="native-desktop">
+        <CertificateDialog
+          :connection="certificate.connection"
+          :initial="certificate.initial"
+          :for-connection="certificate.forConnection"
+          @close="certificate = null"
+          @cancel-connection="cancelProgress"
+          @ready="certificateReady"
+        />
+      </div>
     </section>
-    <div class="native-desktop">
-      <CertificateDialog
-        v-if="certificate"
-        :connection="certificate.connection"
-        :initial="certificate.initial"
-        :for-connection="certificate.forConnection"
-        @close="certificate = null"
-        @cancel-connection="cancelProgress"
-        @ready="certificateReady"
-      />
-    </div>
     <BaseModal
       :open="loginOpen"
+      :append-to="workspace"
       title="远程登录"
       :description="login.remember
         ? '凭据将加密保存在 NAS，并关联当前连接。'
@@ -688,3 +708,12 @@ onBeforeUnmount(() => {
     </BaseModal>
   </Teleport>
 </template>
+<style scoped>
+.remote-session-header.remote-compact .remote-header-button.remote-reconnect {
+  width: auto;
+  padding-inline: 8px;
+  border-color: var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+}
+</style>

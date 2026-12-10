@@ -61,6 +61,43 @@ for (const protocol of ['rdp', 'vnc']) {
     }
   });
 
+  for (const endEvent of ['touchEnd', 'touchCancel'] as const) {
+    test(`${protocol.toUpperCase()} a held touch drags and releases on ${endEvent}`, async ({ page, context }) => {
+      await openDesktop(page, protocol);
+      const { x, y } = (await page.locator('.remote-surface > div').boundingBox())!;
+      const origin = { x: x + 100, y: y + 100 };
+      const cdp = await context.newCDPSession(page);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [origin] });
+      await page.waitForTimeout(550);
+      expect(await mouseRequests(page)).toEqual([]);
+      for (const offset of [30, 60]) {
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchMove', touchPoints: [{ x: origin.x + offset, y: origin.y + offset }],
+        });
+      }
+      await cdp.send('Input.dispatchTouchEvent', { type: endEvent, touchPoints: [] });
+      await expect.poll(async () => (await mouseRequests(page)).map(([, , buttons]) => buttons))
+        .toEqual(['0', '1', '1', '1', '0']);
+      const [move, down, firstDrag, lastDrag, up] = await mouseRequests(page);
+      expect(down.slice(0, 2)).toEqual(move.slice(0, 2));
+      expect(firstDrag.slice(0, 2)).not.toEqual(down.slice(0, 2));
+      expect(up.slice(0, 2)).toEqual(lastDrag.slice(0, 2));
+    });
+  }
+
+  test(`${protocol.toUpperCase()} a stationary long press right-clicks only on release`, async ({ page, context }) => {
+    await openDesktop(page, protocol);
+    const { x, y } = (await page.locator('.remote-surface > div').boundingBox())!;
+    const origin = { x: x + 100, y: y + 100 };
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [origin] });
+    await page.waitForTimeout(550);
+    expect(await mouseRequests(page)).toEqual([]);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await expect.poll(async () => (await mouseRequests(page)).map(([, , buttons]) => buttons))
+      .toEqual(['0', '4', '0']);
+  });
+
   for (const { scenario, offset, delay, snap } of [
     { scenario: 'quick nearby taps', offset: 5, delay: 0, snap: true },
     { scenario: 'quick separated taps', offset: 20, delay: 0, snap: false },

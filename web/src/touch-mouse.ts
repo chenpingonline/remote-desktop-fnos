@@ -3,6 +3,7 @@ type Tap = { point: Point; time: number };
 type Gesture = {
   id: number;
   start: Point;
+  startedAt: number;
   doubleTap?: Point;
   mode: "pending" | "scroll" | "drag";
   axis: "x" | "y";
@@ -12,6 +13,7 @@ type Gesture = {
 
 const tapSlop = 8;
 const doubleTapTime = 300;
+const holdTime = 400;
 const scrollStep = 24;
 // Guacamole mouse mask bits, also used for VNC buttons 4–7.
 const wheel = { x: [32, 64], y: [8, 16] };
@@ -19,10 +21,8 @@ const wheel = { x: [32, 64], y: [8, 16] };
 export function bindTouchMouse(element: HTMLElement, send: (point: Point, mask: number) => void) {
   let gesture: Gesture | undefined;
   let lastTap: Tap | undefined;
-  let holdTimer: ReturnType<typeof setTimeout> | undefined;
 
   function reset() {
-    clearTimeout(holdTimer);
     if (gesture?.mode === "drag") send(gesture.last, 0);
     gesture = undefined;
     lastTap = undefined;
@@ -46,20 +46,9 @@ export function bindTouchMouse(element: HTMLElement, send: (point: Point, mask: 
     const start = pointOf(touch);
     const doubleTap = lastTap && performance.now() - lastTap.time <= doubleTapTime
       && distance(start, lastTap.point) <= tapSlop ? lastTap.point : undefined;
-    const next: Gesture = { id: touch.identifier, start, doubleTap, mode: "pending", axis: "y", last: start, remainder: 0 };
-    gesture = next;
+    gesture = { id: touch.identifier, start, startedAt: event.timeStamp, doubleTap,
+      mode: "pending", axis: "y", last: start, remainder: 0 };
     lastTap = undefined;
-    holdTimer = setTimeout(() => {
-      if (doubleTap) {
-        // A quick tap followed by a held touch keeps left-button dragging available.
-        next.mode = "drag";
-        next.last = doubleTap;
-        send(doubleTap, 1);
-      } else {
-        click(start, 4);
-        reset();
-      }
-    }, doubleTap ? 250 : 500);
   }, { passive: false });
 
   element.addEventListener("touchmove", event => {
@@ -67,27 +56,30 @@ export function bindTouchMouse(element: HTMLElement, send: (point: Point, mask: 
     const touch = event.touches[0];
     if (!gesture || event.touches.length !== 1 || touch.identifier !== gesture.id) return;
     const point = pointOf(touch);
+    const firstMove = gesture.mode === "pending";
+    if (firstMove) {
+      const dx = point.x - gesture.start.x;
+      const dy = point.y - gesture.start.y;
+      if (Math.hypot(dx, dy) <= tapSlop) return;
+      send(gesture.start, 0);
+      if (event.timeStamp - gesture.startedAt >= holdTime) {
+        gesture.mode = "drag";
+        send(gesture.start, 1);
+      } else {
+        gesture.mode = "scroll";
+        gesture.axis = Math.abs(dx) > Math.abs(dy) ? "x" : "y";
+      }
+    }
     if (gesture.mode === "drag") {
       gesture.last = point;
       send(point, 1);
       return;
     }
 
-    const firstMove = gesture.mode === "pending";
-    if (firstMove) {
-      const dx = point.x - gesture.start.x;
-      const dy = point.y - gesture.start.y;
-      if (Math.hypot(dx, dy) <= tapSlop) return;
-      clearTimeout(holdTimer);
-      gesture.mode = "scroll";
-      gesture.axis = Math.abs(dx) > Math.abs(dy) ? "x" : "y";
-    }
-
     // Move the page with the finger. Keep the cursor at the initial scroll target.
     const axis = gesture.axis;
     gesture.remainder += gesture.last[axis] - point[axis];
     gesture.last = point;
-    if (firstMove) send(gesture.start, 0);
     let step = firstMove ? tapSlop : scrollStep;
     while (Math.abs(gesture.remainder) >= step) {
       const direction = Math.sign(gesture.remainder);
@@ -103,12 +95,15 @@ export function bindTouchMouse(element: HTMLElement, send: (point: Point, mask: 
     const touch = event.changedTouches[0];
     if (!gesture || event.touches.length || touch.identifier !== gesture.id) return;
     const point = pointOf(touch);
-    const tap = gesture.mode === "pending" && distance(point, gesture.start) <= tapSlop;
-    const snapped = gesture.doubleTap;
+    const { start, startedAt, mode, doubleTap } = gesture;
     reset();
-    if (!tap) return;
-    click(snapped ?? point, 1);
-    if (!snapped) lastTap = { point, time: performance.now() };
+    if (mode !== "pending" || distance(point, start) > tapSlop) return;
+    if (event.timeStamp - startedAt >= holdTime) {
+      click(start, 4);
+      return;
+    }
+    click(doubleTap ?? point, 1);
+    if (!doubleTap) lastTap = { point, time: performance.now() };
   }, { passive: false });
   element.addEventListener("touchcancel", reset);
   return reset;
