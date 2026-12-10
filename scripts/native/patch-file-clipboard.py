@@ -32,7 +32,7 @@ begin = src.index("    /* Prefer Unicode (in this case, UTF-16) */")
 end = src.index("\n}", begin)
 replace(c, src[begin:end], '''    file_clipboard* f = clipboard->files;
     if (file_directory(clipboard)) {
-        target_cancel(f);
+        target_cancel(clipboard);
         int had_files = f->source_path || f->file_format;
         source_clear(f);
         f->file_format = 0;
@@ -65,7 +65,8 @@ replace(c, "    clipboard->requested_format = format;", """    clipboard->reques
     clipboard->files->format_pending = 1;""")
 replace(c, "    clipboard->cliprdr = NULL;", """    clipboard->files->format_pending = 0;
     clipboard->files->superseded = 0;
-    clipboard->cliprdr = NULL;""")
+    clipboard->cliprdr = NULL;
+    target_reset(clipboard);""")
 replace(c, "    guac_iconv_write* remote_writer;", '''
     if (file_directory(clipboard) && format_data_request->requestedFormatId == FILE_FORMAT)
         return file_descriptors_requested(cliprdr);

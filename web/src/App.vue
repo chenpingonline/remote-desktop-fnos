@@ -188,7 +188,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleGlobalKey));
       <main
         ref="workspaceMain"
         class="flex-1"
-        :class="{ 'pb-16': ui.remote.sessions.length && !ui.remote.open }"
+        :class="{ 'pb-16': ui.remote.sessions.length && !ui.remote.open && route.name !== 'manual' }"
       >
         <RouterView />
       </main>
@@ -198,7 +198,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleGlobalKey));
 
     <CommandPalette />
     <RemoteSessionOverlay
-      :footer-visible="route.meta.supportFooter === true || route.name === 'settings' || route.name === 'manual'"
+      :footer-visible="route.meta.supportFooter === true || route.name === 'settings'"
     />
   </div>
 </template>

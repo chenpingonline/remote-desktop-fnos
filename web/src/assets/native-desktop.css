@@ -1218,7 +1218,8 @@
 .native-desktop .clipboard-body { display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow: auto; padding: 16px; }
 .native-desktop .clipboard textarea { min-height: 110px; height: 140px; max-height: 32vh; border: 1px solid var(--border-strong); border-radius: 10px; padding: 10px 12px; background: var(--surface); font-size: 13px; line-height: 1.55; }
 .native-desktop .clipboard-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.native-desktop .clipboard-actions button { flex: 1; min-height: 32px; padding: 5px 10px; border-color: var(--border-strong); border-radius: 10px; font-size: 12px; font-weight: 650; color: var(--text-2); }
+.native-desktop .clipboard-actions button,
+.native-desktop .clipboard-direct-input { flex: 1; min-height: 32px; padding: 5px 10px; border-color: var(--border-strong); border-radius: 10px; font-size: 12px; font-weight: 650; color: var(--text-2); }
 .native-desktop .clipboard-actions button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .native-desktop .clipboard-actions button.primary:hover { background: var(--accent-strong); border-color: var(--accent-strong); }
 .native-desktop .clipboard-status { flex: 1; min-width: 0; font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; color: var(--text-2); }
@@ -1237,6 +1238,7 @@
   .native-desktop .desktop-overlay .desktop-actions > button,
   .native-desktop .session-settings-heading button,
   .native-desktop .clipboard-heading button,
+  .native-desktop .clipboard-direct-input,
   .native-desktop .clipboard-actions button { min-height: 44px; }
   .native-desktop .session-settings-heading button,
   .native-desktop .clipboard-heading button { width: 44px; }

@@ -361,6 +361,11 @@ static UINT clipboard_list_ack(CliprdrClientContext* ctx, const CLIPRDR_FORMAT_L
     file_clipboard* f = cb->files;
     char event[110] = "";
     pthread_mutex_lock(&f->target_lock);
+    /* An unsolicited response cannot belong to a future offer. */
+    if (f->received_lists == f->sent_lists) {
+        pthread_mutex_unlock(&f->target_lock);
+        return CHANNEL_RC_OK;
+    }
     UINT32 text_id = 0;
     if (++f->received_lists == f->waiting_list) {
         text_id = f->text_id;
@@ -387,11 +392,26 @@ static void target_clear(file_clipboard* f, UINT32 text_id) {
     pthread_mutex_unlock(&f->target_lock);
 }
 
-static void target_cancel(file_clipboard* f) {
+static void target_cancel(guac_rdp_clipboard* cb) {
+    file_clipboard* f = cb->files;
     pthread_mutex_lock(&f->target_lock);
+    UINT32 text_id = f->text_id;
+    int waiting_for_file = *f->waiting != 0;
     snapshot_close(&f->target);
     *f->waiting = 0;
     f->text_id = 0;
+    pthread_mutex_unlock(&f->target_lock);
+    /* The peer took ownership. Its late response must still consume its
+     * sequence slot, but the browser can finish the superseded offer now. */
+    if (text_id) text_list_event(cb, text_id, 0);
+    if (waiting_for_file) file_event(cb, "rejected");
+}
+
+static void target_reset(guac_rdp_clipboard* cb) {
+    target_cancel(cb);
+    file_clipboard* f = cb->files;
+    pthread_mutex_lock(&f->target_lock);
+    f->sent_lists = f->received_lists = f->waiting_list = 0;
     pthread_mutex_unlock(&f->target_lock);
 }
 

@@ -39,7 +39,7 @@ const routes: RouteRecordRaw[] = [
     path: "/manual",
     name: "manual",
     component: () => import("./views/ManualView.vue"),
-    meta: { title: "使用手册" },
+    meta: { title: "使用手册", supportFooter: true },
   },
   { path: "/:pathMatch(.*)*", redirect: "/connections" },
 ];

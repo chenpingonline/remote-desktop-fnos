@@ -1,8 +1,9 @@
 appname=remote-desktop
-version=0.6.5
+version=0.6.7
 display_name=远程桌面
 desc=通过浏览器连接 Windows 远程桌面（RDP）和 VNC 桌面，VNC 支持密码和无密码连接。<br>• <strong>多桌面切换</strong>　在不同标签页中操作多台电脑，支持缩放和全屏。<br>• <strong>连接与凭据管理</strong>　分组、收藏和搜索常用连接，加密保存登录凭据。<br>• <strong>剪贴板共享</strong>　在本机与远程桌面之间复制粘贴文本。两个 Windows RDP 会话都启用文件剪贴板后，可在会话间复制文件。<br>• <strong>局域网唤醒</strong>　向支持网络唤醒的电脑发送唤醒指令，开机后即可连接。<br><a href="https://club.fnnas.com/forum.php?mod=viewthread&tid=78336" target="_blank" rel="noopener noreferrer">问题反馈</a>
-changelog="""手机和平板上，RDP 和 VNC 会话支持单指上下左右滑动来滚动远端内容。"""
+changelog="""修复 RDP 剪贴板确认可能错位的问题，并区分复制到本机和远端同步状态。
+Windows 会话同步超时后，可在剪贴板面板直接输入到远端。"""
 platform=x86
 source=thirdparty
 maintainer=chenping

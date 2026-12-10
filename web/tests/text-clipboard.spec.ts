@@ -76,3 +76,50 @@ test("copy in RDP A then paste its synced text in RDP B", async ({ page }) => {
   await page.keyboard.press("Control+v");
   await expect.poll(trace).toEqual(["offer:本机原文字", "copy", "offer:桌面 A 的中文", "offer:桌面 A 的中文", "paste"]);
 });
+
+test("an RDP clipboard timeout remains visible after copying locally and can recover in the same session", async ({ page }) => {
+  const origin = process.env.RD_PREVIEW_ORIGIN || "http://127.0.0.1:18081";
+  await page.clock.install();
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", { value: {
+      readText: async () => { throw new DOMException("Permission denied", "NotAllowedError"); },
+      writeText: async (value: string) => { (window as any).__copiedText = value; },
+    } });
+  });
+  await page.goto(origin + "/app/remote-desktop/tests/session-ui-preview.html?workspace&rdp&text-clipboard&hold-text-acks");
+  await expect(page.getByRole("tab", { name: "台式电脑，已连接" })).toBeVisible();
+  const clipboard = page.getByRole("button", { name: "剪贴板", exact: true });
+  await clipboard.click();
+  const panel = page.getByRole("dialog", { name: "文本剪贴板", exact: true });
+  const input = panel.getByRole("textbox", { name: "剪贴板文本" });
+  const send = panel.getByRole("button", { name: "发送到远端" });
+  const status = panel.getByRole("status");
+  const trace = () => page.evaluate(() => (window as any).__textTrace);
+  await input.fill("中文🚀");
+  await send.click();
+  await expect.poll(trace).toEqual(["offer:中文🚀"]);
+  await page.clock.fastForward(10001);
+  await expect(status).toHaveText("远端剪贴板未确认，请重试");
+
+  await panel.getByRole("button", { name: "复制到本机" }).click();
+  await expect(status).toHaveText("已复制到本机，远端剪贴板仍未确认");
+  await expect(clipboard.locator(".clipboard-attention")).toBeVisible();
+  expect(await page.evaluate(() => (window as any).__copiedText)).toBe("中文🚀");
+
+  await panel.getByRole("button", { name: "直接输入到远端" }).click();
+  await expect(status).toHaveText("已通过键盘发送 3 个字符");
+  expect(await page.evaluate(() => (window as any).__keyRequests
+    .filter((packet: string[]) => packet[1] === "1").map((packet: string[]) => Number(packet[0]))))
+    .toEqual([0x1004e2d, 0x1006587, 0x100d83d, 0x100de80]);
+
+  await input.fill("第二段");
+  await send.click();
+  await expect.poll(trace).toEqual(["offer:中文🚀", "offer:第二段"]);
+  await page.evaluate(() => (window as any).__acknowledgeText(0));
+  await expect(status).not.toHaveText("文字已同步");
+  await expect(clipboard.locator(".clipboard-attention")).toBeVisible();
+  await page.evaluate(() => (window as any).__acknowledgeText(1));
+  await expect(status).toHaveText("文字已同步");
+  await expect(clipboard.locator(".clipboard-attention")).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).__createdSessions.length)).toBe(1);
+});

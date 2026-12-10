@@ -12,11 +12,12 @@ const workspacePreview = new URLSearchParams(location.search).has('workspace');
 const filePreview = new URLSearchParams(location.search).has('files');
 const fileMime = 'application/x-fnos-rdp-files';
 const textPreview = new URLSearchParams(location.search).has('text-clipboard');
+const holdTextAcknowledgements = new URLSearchParams(location.search).has('hold-text-acks');
 const textTrace: string[] = [];
 (window as any).__textTrace = textTrace;
 const fileTrace: string[] = [];
 (window as any).__fileTrace = fileTrace;
-const mockConnections = ['台式电脑', 'MacBook Pro', '测试服务器'].map((name, i) => ({ id: `preview-${i}`, name, protocol: new URLSearchParams(location.search).has('rdp') ? 'rdp' : 'vnc', host: '127.0.0.1', port: 5900, credentialId: 'saved', settings: { clipboard: 'text', fileClipboard: filePreview } }));
+const mockConnections = ['台式电脑', 'MacBook Pro', '测试服务器'].map((name, i) => ({ id: `preview-${i}`, name, protocol: new URLSearchParams(location.search).has('rdp') ? 'rdp' : 'vnc', targetOs: 'windows', host: '127.0.0.1', port: 5900, credentialId: 'saved', settings: { clipboard: 'text', fileClipboard: filePreview } }));
 const deletedSessions: string[] = [];
 (window as any).__deletedSessions = deletedSessions;
 const createdSessions: any[] = [];
@@ -96,10 +97,14 @@ const NativeSocket = window.WebSocket;
     }, 30);
   }
   textId?: string;
+  heldTextIds: string[] = [];
   fileStream?: string;
   installed = false;
   clipboardEvent(text: string) {
     this.push(encode('clipboard', 90, fileMime) + encode('blob', 90, btoa(text)) + encode('end', 90));
+  }
+  acknowledgeText(id: string) {
+    this.push(encode('clipboard', 91, 'application/x-fnos-rdp-text-status') + encode('blob', 91, btoa(id + ':ok')) + encode('end', 91));
   }
   push(data: string) { this.onmessage?.({ data }); }
   send(raw: string) {
@@ -119,9 +124,12 @@ const NativeSocket = window.WebSocket;
       } else if (textPreview && op === 'blob' && this.textId) {
         textTrace.push('offer:' + new TextDecoder().decode(Uint8Array.from(atob(args[1]), c => c.charCodeAt(0))));
       } else if (textPreview && op === 'end' && this.textId) {
-        const status = btoa(this.textId + ':ok');
+        const id = this.textId;
         this.textId = undefined;
-        setTimeout(() => this.push(encode('clipboard', 91, 'application/x-fnos-rdp-text-status') + encode('blob', 91, status) + encode('end', 91)), 0);
+        if (holdTextAcknowledgements) {
+          this.heldTextIds.push(id);
+          (window as any).__acknowledgeText = (index: number) => this.acknowledgeText(this.heldTextIds[index]);
+        } else setTimeout(() => this.acknowledgeText(id), 0);
       } else if (filePreview && op === 'key' && args[1] === '1') {
         if (args[0] === '99') {
           fileTrace.push('copy');

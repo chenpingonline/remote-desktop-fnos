@@ -252,6 +252,7 @@ const canvas = ref<HTMLElement>(),
   initialClipboardInfo = (props.fileClipboard ? "在一个 RDP 会话复制文件，切换到另一个会话粘贴" : "已启用文字双向同步");
 const clipboardInfo = ref(initialClipboardInfo);
 const clipboardAttention = ref(false);
+const remoteClipboardTimedOut = ref(false);
 const mobileKeyboardInput = ref<HTMLTextAreaElement>();
 const mobileKeyboardFocused = ref(false);
 let keyboardViewport: Resolution | undefined;
@@ -606,31 +607,34 @@ async function pasteFiles(offer: NonNullable<ReturnType<typeof fileOffer>>) {
     }
   } finally { pastePending = false; }
 }
+class ClipboardTimeoutError extends Error {}
+
 function offerText(value: string, confirm: boolean): Promise<boolean> {
   return new Promise((resolve, reject) => {
     nextTextId = (nextTextId + 1) >>> 0 || 1;
     const id = nextTextId.toString(16).padStart(8, "0");
     const stream = client.createClipboardStream(confirm ? "text/plain;fnos-id=" + id : "text/plain");
-    const finish = (accepted: boolean, error?: string) => {
+    const finish = (accepted: boolean, error?: Error) => {
       if (awaitingText?.id === id) awaitingText = undefined;
       clearTimeout(timeout);
       clipboardTransfers.delete(cancel);
       stream.onack = () => {};
-      if (error) reject(new Error(error));
+      if (error) reject(error);
       else resolve(accepted);
     };
-    const cancel = () => finish(false, "剪贴板发送已取消");
-    const timeout = setTimeout(() => finish(false, "剪贴板发送超时，请重试"), 10000);
+    const cancel = () => finish(false, new Error("剪贴板发送已取消"));
+    const timeout = setTimeout(() => finish(false, new ClipboardTimeoutError("远端剪贴板未确认，请重试")), 10000);
     clipboardTransfers.add(cancel);
     if (confirm) awaitingText = { id, acknowledge: accepted => finish(accepted) };
-    sendClipboard(stream, value, error => finish(false, error), () => { if (!confirm) finish(true); });
+    sendClipboard(stream, value, error => finish(false, new Error(error)), () => { if (!confirm) finish(true); });
   });
 }
-function transferText(value: string, paste = false) {
+function transferText(value: string, mode: "send" | "paste" | "sync" = "send") {
   const generation = pasteGeneration;
+  const paste = mode === "paste";
   const stillActive = () => !keyboardPaste.value && generation === pasteGeneration && clipboardActive() && !(props.fileClipboard && fileOffer());
   const operation = clipboardQueue.catch(() => {}).then(async () => {
-    if (!stillActive()) return;
+    if (!stillActive() || (mode === "sync" && remoteClipboardTimedOut.value)) return;
     if (props.protocol === "vnc" && initialEncoding === "ISO8859-1" && /[^\u0000-\u00ff]/u.test(value)) {
       setClipboardInfo("Latin-1 无法表示这段文字，已保留在剪贴板面板中", true);
       return;
@@ -656,6 +660,7 @@ function transferText(value: string, paste = false) {
         if (await offerText(value, confirm)) { accepted = true; break; }
       }
       if (!accepted) throw new Error("Windows 未接受此次剪贴板更新，请重试");
+      remoteClipboardTimedOut.value = false;
       if (!stillActive()) return;
       textOfferFailed = false;
       lastRemoteText = value;
@@ -663,16 +668,20 @@ function transferText(value: string, paste = false) {
     if (paste) special([remotePasteKey(), 0x76]);
     setClipboardInfo("文字已同步");
   });
-  clipboardQueue = operation.catch((e) => { if (!closed) setClipboardInfo(String(e.message || e), true); });
+  clipboardQueue = operation.catch((e) => {
+    if (closed) return;
+    if (e instanceof ClipboardTimeoutError) remoteClipboardTimedOut.value = true;
+    setClipboardInfo(String(e.message || e), true);
+  });
 }
 async function syncLocalClipboard() {
-  if (keyboardPaste.value || useRemoteClipboard || !clipboardActive() || (props.fileClipboard && fileOffer())) return;
+  if (keyboardPaste.value || remoteClipboardTimedOut.value || useRemoteClipboard || !clipboardActive() || (props.fileClipboard && fileOffer())) return;
   const revision = ++clipboardRevision;
   try {
     const value = await navigator.clipboard.readText();
     if (revision !== clipboardRevision || !clipboardActive()) return;
     text.value = value;
-    transferText(value);
+    transferText(value, "sync");
   } catch {
     if (revision === clipboardRevision && clipboardActive() && clipboardInfo.value === initialClipboardInfo) {
       setClipboardInfo("可直接在远程桌面粘贴，或使用面板发送文字");
@@ -702,7 +711,7 @@ function pasteText(event: ClipboardEvent) {
 }
 function pasteLocalText(value: string) {
   if (keyboardPaste.value) void sendKeyboardText(value);
-  else transferText(value, true);
+  else transferText(value, "paste");
 }
 async function pasteWithControl() {
   const revision = ++clipboardRevision;
@@ -845,13 +854,15 @@ function stopKeyboardInput() {
   setClipboardInfo("键盘输入已停止");
 }
 watch(clipboardOpen, open => { if (!open) stopKeyboardInput(); }, { flush: "sync" });
-async function sendKeyboardText(value: string) {
+async function sendKeyboardText(value: string, method: "gtk" | "windows" = "gtk") {
   if (keyboardSending.value || props.protocol !== "rdp" || !connected || !value) return;
   const chars = Array.from(value.replace(/\r\n?/g, "\n"));
   if (chars.some(ch => ch !== "\t" && ch !== "\n" && /[\x00-\x1f\x7f-\x9f]/.test(ch))) {
     setClipboardInfo("文本含有无法通过键盘输入的控制字符", true);
     return;
   }
+  ++pasteGeneration;
+  ++clipboardRevision;
   release();
   const run = ++keyboardRun;
   const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
@@ -863,7 +874,11 @@ async function sendKeyboardText(value: string) {
       if (run !== keyboardRun) return;
       setClipboardInfo(`键盘输入 ${index} / ${chars.length}`);
       if (ch === "\n") tap(0xff0d);
-      else {
+      else if (method === "windows") {
+        if (ch === "\t") tap(0xff09);
+        // FreeRDP sends UTF-16 code units, including both halves of a surrogate pair.
+        else for (let i = 0; i < ch.length; i++) tap(0x01000000 | ch.charCodeAt(i));
+      } else {
         // GTK Unicode entry avoids layout-dependent punctuation and surrogate splitting.
         client.sendKeyEvent(1, 0xffe3);
         client.sendKeyEvent(1, 0xffe1);
@@ -877,7 +892,7 @@ async function sendKeyboardText(value: string) {
         tap(0x20);
         composingHex = false;
       }
-      await pause(45);
+      if (method === "gtk" || index % 16 === 15) await pause(method === "gtk" ? 45 : 16);
     }
     if (run === keyboardRun) setClipboardInfo(`已通过键盘发送 ${chars.length} 个字符`);
   } catch {
@@ -887,16 +902,17 @@ async function sendKeyboardText(value: string) {
   }
 }
 async function copyText() {
+  const copiedMessage = () => remoteClipboardTimedOut.value ? "已复制到本机，远端剪贴板仍未确认" : "已复制到本机";
   try {
     await navigator.clipboard.writeText(text.value);
-    setClipboardInfo("已复制到本机");
+    setClipboardInfo(copiedMessage(), remoteClipboardTimedOut.value);
   } catch {
     // User-triggered fallback for HTTP and browsers without the async API.
     const field = panel.value?.querySelector<HTMLTextAreaElement>(".clipboard textarea");
     field?.focus();
     field?.select();
     const copied = !!field && document.execCommand("copy");
-    setClipboardInfo(copied ? "已复制到本机" : "请选中文字后复制", !copied);
+    setClipboardInfo(copied ? copiedMessage() : "请选中文字后复制", !copied || remoteClipboardTimedOut.value);
   }
 }
 onMounted(async () => {
@@ -1086,7 +1102,7 @@ onBeforeUnmount(() => {
         <div v-if="!toolbarTarget" class="desktop-identity"><Monitor v-if="!toolbarTarget" :size="18"/><strong v-if="!toolbarTarget">{{ name }}</strong><span class="status" :class="{ good: status === '已连接' }">{{ status }}</span></div>
         <div class="desktop-actions">
           <button ref="settingsButton" aria-label="会话设置" title="会话设置" :class="{ 'session-settings-active': settingsOpen }" :aria-expanded="settingsOpen" @click="toggleSettings"><Settings :size="16" aria-hidden="true"/><span v-if="!toolbarTarget">会话设置</span></button>
-          <button v-if="clipboard || fileClipboard" ref="clipboardButton" aria-label="剪贴板" :class="{ 'session-settings-active': clipboardOpen }" :title="'剪贴板 · ' + clipboardInfo" :aria-description="clipboardInfo" :aria-expanded="clipboardOpen" :aria-controls="clipboardId + '-panel'" @click="toggleClipboard"><Clipboard :size="16"/><span v-if="!toolbarTarget" class="secondary-label">剪贴板</span><span v-if="clipboardAttention" class="clipboard-attention" aria-hidden="true"/></button>
+          <button v-if="clipboard || fileClipboard" ref="clipboardButton" aria-label="剪贴板" :class="{ 'session-settings-active': clipboardOpen }" :title="'剪贴板 · ' + clipboardInfo" :aria-description="clipboardInfo" :aria-expanded="clipboardOpen" :aria-controls="clipboardId + '-panel'" @click="toggleClipboard"><Clipboard :size="16"/><span v-if="!toolbarTarget" class="secondary-label">剪贴板</span><span v-if="clipboardAttention || remoteClipboardTimedOut" class="clipboard-attention" aria-hidden="true"/></button>
           <button v-if="showMobileKeyboard" type="button" class="mobile-keyboard-button" :class="{ 'session-settings-active': mobileKeyboardFocused }"
             :disabled="status !== '已连接'" aria-label="键盘" title="打开本机键盘" @click="openMobileKeyboard">
             <Keyboard :size="16" aria-hidden="true"/><span class="mobile-keyboard-label">键盘</span>
@@ -1227,6 +1243,10 @@ onBeforeUnmount(() => {
           <button v-if="keyboardSending" @click="stopKeyboardInput">停止输入</button>
           <button @click="copyText">复制到本机</button>
         </div>
+        <button v-if="clipboard && remoteClipboardTimedOut && targetOs === 'windows' && !keyboardSending"
+          type="button" class="clipboard-direct-input" :disabled="!text || status !== '已连接'"
+          title="通过键盘输入，换行会按下回车"
+          @click="sendKeyboardText(text, 'windows')">直接输入到远端</button>
       </div>
     </section>
   </section>

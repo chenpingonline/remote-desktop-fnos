@@ -287,6 +287,26 @@ int main(void) {
     clipboard_list_ack(&b.ctx, &ack);
     assert(!strcmp(message, "00000003:rejected"));
 
+    /* A stray reply while no format list is pending must not steal a slot. */
+    ack.common.msgFlags = CB_RESPONSE_OK;
+    clipboard_list_ack(&b.ctx, &ack);
+    target_clear(f, 4);
+    clipboard_list_ack(&b.ctx, &ack);
+    assert(!strcmp(message, "00000004:ok"));
+
+    b.settings.file_clipboard_path = dst;
+    target_clear(f, 5);
+    CLIPRDR_FORMAT empty_format = {0};
+    CLIPRDR_FORMAT_LIST remote = { .numFormats = 1, .formats = &empty_format };
+    assert(!guac_rdp_cliprdr_format_list(&b.ctx, &remote));
+    assert(!strcmp(message, "00000005:rejected"));
+    target_clear(f, 6);
+    clipboard_list_ack(&b.ctx, &ack);
+    assert(!strcmp(message, "00000005:rejected"));
+    clipboard_list_ack(&b.ctx, &ack);
+    assert(!strcmp(message, "00000006:ok"));
+    b.settings.file_clipboard_path = NULL;
+
     test_local_text(&b);
     test_legacy_text(&b);
     test_remote_text(&b); /* Text only */
