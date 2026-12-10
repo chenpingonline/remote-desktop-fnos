@@ -1,8 +1,13 @@
 appname=remote-desktop
-version=0.6.12
+version=0.7.0
 display_name=远程桌面
 desc=通过浏览器连接 Windows 远程桌面（RDP）和 VNC 桌面，VNC 支持密码和无密码连接。<br>• <strong>多桌面切换</strong>　在不同标签页中操作多台电脑，支持缩放和全屏。<br>• <strong>连接与凭据管理</strong>　分组、收藏和搜索常用连接，加密保存登录凭据。<br>• <strong>剪贴板共享</strong>　在本机与远程桌面之间复制粘贴文本。两个 Windows RDP 会话都启用文件剪贴板后，可在会话间复制文件。<br>• <strong>局域网唤醒</strong>　向支持网络唤醒的电脑发送唤醒指令，开机后即可连接。<br><a href="https://club.fnnas.com/forum.php?mod=viewthread&tid=78336" target="_blank" rel="noopener noreferrer">问题反馈</a>
-changelog="""修复 Windows 剪贴板重新初始化后，本机粘贴可能持续超时的问题。"""
+changelog="""移动端操作：RDP 和 VNC 支持轻点、双击和单指滚动。点「键盘」即可打字，收起后不会因触碰画面而再次弹出。
+浏览器兼容性：修复部分浏览器的会话设置下拉菜单，改善 iPad Safari 和内嵌浏览器的软键盘体验。
+重连操作：连接失败或中断后，可在当前会话点击「重连」，保留标签页位置和全屏状态。
+剪贴板：修复 Windows RDP 剪贴板同步确认错位和重新初始化后持续超时的问题。超时后可在面板中将文字直接输入远端。
+界面细节：剪贴板同步状态移到面板标题旁，对齐连接卡片底部的协议标签和唤醒按钮。
+使用手册：新增 QQ 交流群入口，可查看二维码和复制群号。"""
 platform=x86
 source=thirdparty
 maintainer=chenping
