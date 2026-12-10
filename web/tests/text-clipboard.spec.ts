@@ -106,6 +106,15 @@ test("an RDP clipboard timeout remains visible after copying locally and can rec
   await expect(clipboard.locator(".clipboard-attention")).toBeVisible();
   expect(await page.evaluate(() => (window as any).__copiedText)).toBe("中文🚀");
 
+  await page.locator(".remote-canvas:visible").click();
+  await page.evaluate(() => {
+    (window as any).__beginRemoteText();
+    (window as any).__finishRemoteText("中文🚀");
+  });
+  await expect(clipboard).toHaveAccessibleDescription("远端文字已复制到本机，远端剪贴板仍未确认");
+  await expect(clipboard.locator(".clipboard-attention")).toBeVisible();
+  if (!(await panel.isVisible())) await clipboard.click();
+
   await panel.getByRole("button", { name: "直接输入到远端" }).click();
   await expect(status).toHaveText("已通过键盘发送 3 个字符");
   expect(await page.evaluate(() => (window as any).__keyRequests

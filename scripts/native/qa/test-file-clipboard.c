@@ -61,6 +61,7 @@ static void setup(endpoint* ep, char* dir) {
     ep->settings.disable_copy = ep->settings.disable_paste = 1; /* file-only mode */
     pthread_mutex_init(&ep->rdp.message_lock, NULL);
     ep->rdp.clipboard = guac_rdp_clipboard_alloc(client);
+    ep->rdp.clipboard->files->ready = 1;
     ep->rdp.clipboard->cliprdr = &ep->ctx;
     ep->ctx.custom = ep->rdp.clipboard;
     ep->ctx.ClientFormatListResponse = accept_formats;
@@ -118,6 +119,31 @@ static UINT record_formats(CliprdrClientContext* ctx, const CLIPRDR_FORMAT_LIST*
     for (UINT32 i = 0; i < format_count; i++) advertised[i] = r->formats[i].formatId;
     return CHANNEL_RC_OK;
 }
+static UINT accept_caps(CliprdrClientContext* ctx, const CLIPRDR_CAPABILITIES* caps) {
+    return CHANNEL_RC_OK;
+}
+static void test_monitor_restart(endpoint* ep) {
+    guac_rdp_clipboard* cb = ep->rdp.clipboard;
+    file_clipboard* f = cb->files;
+    ep->ctx.ClientFormatList = record_formats;
+    ep->ctx.ClientCapabilities = accept_caps;
+    f->ready = 0;
+    assert(guac_rdp_cliprdr_send_format_list(&ep->ctx, 11, 0));
+    UINT32 sent = f->sent_lists;
+    assert(guac_rdp_cliprdr_send_format_list(&ep->ctx, 12, 0));
+    assert(f->sent_lists == sent);
+    target_clear(f, 13);
+    f->format_pending = f->superseded = 1;
+    assert(!guac_rdp_cliprdr_monitor_ready(&ep->ctx, NULL));
+    assert(!strcmp(message, "0000000d:rejected"));
+    assert(f->ready && !f->format_pending && !f->superseded);
+    assert(!guac_rdp_cliprdr_send_format_list(&ep->ctx, 14, 0));
+    CLIPRDR_FORMAT_LIST_RESPONSE ok = { .common.msgFlags = CB_RESPONSE_OK };
+    clipboard_list_ack(&ep->ctx, &ok);
+    assert(!strcmp(message, "0000000d:rejected"));
+    clipboard_list_ack(&ep->ctx, &ok);
+    assert(!strcmp(message, "0000000e:ok"));
+}
 static UINT response_flags, text_length;
 static UINT record_text(CliprdrClientContext* ctx, const CLIPRDR_FORMAT_DATA_RESPONSE* r) {
     assert(r->common.dataLen < sizeof(message));
@@ -135,7 +161,7 @@ static void test_local_text(endpoint* ep) {
     CLIPRDR_FORMAT_DATA_REQUEST request = { .requestedFormatId = CF_TEXT };
     guac_common_clipboard_reset(input, "text/plain");
     guac_common_clipboard_append(input, "中文", sizeof("中文"));
-    assert(!guac_rdp_cliprdr_send_format_list(&ep->ctx, 0));
+    assert(!guac_rdp_cliprdr_send_format_list(&ep->ctx, 0, 0));
     BYTE unicode[] = { 0x2d, 0x4e, 0x87, 0x65, 0, 0 };
     assert(!guac_rdp_cliprdr_format_data_request(&ep->ctx, &request));
     assert(response_flags == CB_RESPONSE_FAIL && format_count == 1 && advertised[0] == CF_UNICODETEXT);
@@ -148,7 +174,7 @@ static void test_local_text(endpoint* ep) {
     assert(response_flags == CB_RESPONSE_OK && text_length == sizeof(unicode));
     assert(!memcmp(message, unicode, sizeof(unicode)));
     guac_common_clipboard_append(input, "", 1);
-    assert(!guac_rdp_cliprdr_send_format_list(&ep->ctx, 0));
+    assert(!guac_rdp_cliprdr_send_format_list(&ep->ctx, 0, 0));
     assert(format_count == 2 && advertised[0] == CF_UNICODETEXT && advertised[1] == CF_TEXT);
     request.requestedFormatId = CF_TEXT;
     assert(!guac_rdp_cliprdr_format_data_request(&ep->ctx, &request));
@@ -175,7 +201,7 @@ static void test_legacy_text(endpoint* ep) {
         ep->settings.legacy_text_encoding = cases[i].encoding;
         guac_common_clipboard_reset(input, "text/plain");
         guac_common_clipboard_append(input, cases[i].input, strlen(cases[i].input) + 1);
-        assert(!guac_rdp_cliprdr_send_format_list(&ep->ctx, 0));
+        assert(!guac_rdp_cliprdr_send_format_list(&ep->ctx, 0, 0));
         assert(advertised[0] == CF_UNICODETEXT);
         assert(format_count == (cases[i].expected ? 3 : 1));
         if (cases[i].expected) assert(advertised[1] == CF_TEXT && advertised[2] == CF_LOCALE);
@@ -307,6 +333,7 @@ int main(void) {
     assert(!strcmp(message, "00000006:ok"));
     b.settings.file_clipboard_path = NULL;
 
+    test_monitor_restart(&b);
     test_local_text(&b);
     test_legacy_text(&b);
     test_remote_text(&b); /* Text only */

@@ -32,6 +32,7 @@ typedef struct file_clipboard {
     UINT32 file_format, queued_format;
     int format_pending, superseded;
     pthread_mutex_t target_lock;
+    int ready; /* Protected by the RDP message lock. */
     UINT32 sent_lists, received_lists, waiting_list;
     UINT32 text_id;
     /* Last announced text, protected by the RDP message lock. */
@@ -342,6 +343,13 @@ static void file_install(guac_rdp_clipboard* cb, const char* token) {
     guac_rdp_client* rdp = cb->client->data;
     pthread_mutex_lock(&rdp->message_lock);
     pthread_mutex_lock(&f->target_lock);
+    if (!f->ready) {
+        pthread_mutex_unlock(&f->target_lock);
+        pthread_mutex_unlock(&rdp->message_lock);
+        snapshot_close(&s);
+        file_event(cb, "rejected");
+        return;
+    }
     snapshot_close(&f->target);
     f->target = s;
     f->text_id = 0;

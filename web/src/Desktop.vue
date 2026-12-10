@@ -357,6 +357,12 @@ function setClipboardInfo(message: string, attention = false) {
   clipboardInfo.value = message;
   clipboardAttention.value = attention;
 }
+function reportLocalCopy(message: string) {
+  setClipboardInfo(
+    remoteClipboardTimedOut.value ? message + "，远端剪贴板仍未确认" : message,
+    remoteClipboardTimedOut.value,
+  );
+}
 watch(status, (value) => emit("status-change", value), { immediate: true });
 type Resolution = { width: number; height: number };
 let client: any,
@@ -803,7 +809,7 @@ function copyRdpSelection(modifier: number) {
     return readCopiedSelection(props.sessionId, id);
   });
   if (!sent) special([modifier, 0x63]);
-  if (copied) setClipboardInfo("远端文字已复制到本机");
+  if (copied) reportLocalCopy("远端文字已复制到本机");
 }
 function clipboardShortcut(event: KeyboardEvent) {
   if (!canvasActive()) return;
@@ -874,7 +880,7 @@ async function receiveRemoteText(value: string) {
       setClipboardInfo("自动写入受限；请点击“复制到本机”", true);
       return;
     }
-    setClipboardInfo("远端文字已复制到本机");
+    reportLocalCopy("远端文字已复制到本机");
   } catch {
     setClipboardInfo("自动写入受限；请点击“复制到本机”", true);
   }
@@ -960,17 +966,17 @@ async function sendKeyboardText(value: string, method: "gtk" | "windows" = "gtk"
   }
 }
 async function copyText() {
-  const copiedMessage = () => remoteClipboardTimedOut.value ? "已复制到本机，远端剪贴板仍未确认" : "已复制到本机";
   try {
     await navigator.clipboard.writeText(text.value);
-    setClipboardInfo(copiedMessage(), remoteClipboardTimedOut.value);
+    reportLocalCopy("已复制到本机");
   } catch {
     // User-triggered fallback for HTTP and browsers without the async API.
     const field = panel.value?.querySelector<HTMLTextAreaElement>(".clipboard textarea");
     field?.focus();
     field?.select();
     const copied = !!field && document.execCommand("copy");
-    setClipboardInfo(copied ? copiedMessage() : "请选中文字后复制", !copied || remoteClipboardTimedOut.value);
+    if (copied) reportLocalCopy("已复制到本机");
+    else setClipboardInfo("请选中文字后复制", true);
   }
 }
 onMounted(async () => {

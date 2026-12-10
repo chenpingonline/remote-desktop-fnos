@@ -63,10 +63,11 @@ replace(c, src[begin:end], '''    file_clipboard* f = clipboard->files;
 ''')
 replace(c, "    clipboard->requested_format = format;", """    clipboard->requested_format = format;
     clipboard->files->format_pending = 1;""")
-replace(c, "    clipboard->cliprdr = NULL;", """    clipboard->files->format_pending = 0;
-    clipboard->files->superseded = 0;
+replace(c, "    clipboard->cliprdr = NULL;", """    pthread_mutex_lock(&rdp_client->message_lock);
+    clipboard->files->ready = 0;
     clipboard->cliprdr = NULL;
-    target_reset(clipboard);""")
+    target_reset(clipboard);
+    pthread_mutex_unlock(&rdp_client->message_lock);""")
 replace(c, "    guac_iconv_write* remote_writer;", '''
     if (file_directory(clipboard) && format_data_request->requestedFormatId == FILE_FORMAT)
         return file_descriptors_requested(cliprdr);
@@ -129,17 +130,34 @@ replace(c, "    /* Handle any future \"blob\" and \"end\" instructions", '''    
 
 # The initial format list, legacy text, tagged text and files share one ordered
 # CLIPRDR response sequence. Only tagged transfers report back to the browser.
-replace(c, "send_format_list(CliprdrClientContext* cliprdr)", "send_format_list(CliprdrClientContext* cliprdr, UINT32 text_id)")
-replace(c, "send_format_list(cliprdr);", "send_format_list(cliprdr, 0);")
+replace(c, "send_format_list(CliprdrClientContext* cliprdr)", "send_format_list(CliprdrClientContext* cliprdr, UINT32 text_id, int initial)")
+replace(c, "    /* Respond with capabilities ... */", """
+    /* A restarted Windows clipboard service can initiate a fresh handshake
+     * without disconnecting the desktop or replacing the channel context. */
+    guac_rdp_client* rdp = clipboard->client->data;
+    pthread_mutex_lock(&rdp->message_lock);
+    clipboard->files->ready = 0;
+    target_reset(clipboard);
+    clipboard->files->format_pending = clipboard->files->superseded = 0;
+    clipboard->files->queued_format = 0;
+    pthread_mutex_unlock(&rdp->message_lock);
+
+    /* Respond with capabilities ... */""")
+replace(c, "send_format_list(cliprdr);", "send_format_list(cliprdr, 0, 1);")
 replace(c, "    int retval = cliprdr->ClientFormatList(cliprdr, &format_list);", """
     file_clipboard* f = clipboard->files;
+    if (!initial && !f->ready) {
+        pthread_mutex_unlock(&rdp_client->message_lock);
+        return CHANNEL_RC_NOT_CONNECTED;
+    }
     snapshot_text(clipboard);
     if (f->legacy_bytes) format_list.numFormats = 3;
     else if (f->offered_ascii && !rdp_client->settings->legacy_text_encoding) format_list.numFormats = 2;
     else format_list.numFormats = 1;
     target_clear(f, text_id);
     int retval = cliprdr->ClientFormatList(cliprdr, &format_list);
-    if (retval) list_send_failed(f);""")
+    if (retval) list_send_failed(f);
+    else if (initial) f->ready = 1;""")
 # CF_LOCALE accompanies CF_TEXT when using an explicitly configured code page.
 replace(c, "{ .formatId = CF_TEXT },\n            { .formatId = CF_UNICODETEXT }",
         "{ .formatId = CF_UNICODETEXT },\n            { .formatId = CF_TEXT },\n            { .formatId = CF_LOCALE }")
@@ -160,7 +178,7 @@ replace(c, "    pthread_mutex_lock(&(rdp_client->message_lock));\n    UINT resul
         "    UINT result = cliprdr->ClientFormatDataResponse")
 replace(c, "guac_rdp_cliprdr_send_format_list(clipboard->cliprdr);", """
         UINT32 id = (UINT32)(uintptr_t)stream->data;
-        if (guac_rdp_cliprdr_send_format_list(clipboard->cliprdr, id) && id)
+        if (guac_rdp_cliprdr_send_format_list(clipboard->cliprdr, id, 0) && id)
             text_list_event(clipboard, id, 0);""")
 replace(c, "    else\n        guac_client_log(client, GUAC_LOG_DEBUG, \"Clipboard data has been \"", '''    else if (stream->data)
         text_list_event(clipboard, (UINT32)(uintptr_t)stream->data, 0);
