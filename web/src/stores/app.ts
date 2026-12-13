@@ -1,3 +1,4 @@
+import { clearStation } from "./file-station";
 import { computed, reactive, ref, watch } from "vue";
 import { api, setCSRF, ApiError } from "../api";
 import { defaultSettings, uiFontLimits } from "../data/seed";
@@ -297,6 +298,7 @@ export function mapSession(s: any): Session {
 }
 let refreshGeneration = 0;
 export function invalidateIdentity() {
+  clearStation();
   refreshGeneration++;
   backend.ready = false;
   backend.user = null;
@@ -404,6 +406,7 @@ export async function initialize() {
   backend.error = "";
   try {
     const me = await api("/me");
+    if (backend.user?.uid !== me.uid) clearStation();
     setCSRF(me.csrfToken, me.uid);
     backend.user = me;
     loadPreferences();
@@ -466,6 +469,13 @@ export async function saveConnection(p: ConnectionInput, auth?: { login: Connect
         (p.rdpTls10Compat ?? old?.settings?.rdpTls10Compat ?? false),
       rdpLegacyTextEncoding: (p.protocol || "RDP") === "RDP"
         ? p.rdpLegacyTextEncoding ?? old?.settings?.rdpLegacyTextEncoding ?? "" : "",
+      rdpColorDepth: (p.protocol || "RDP") === "RDP" ? old?.settings?.rdpColorDepth : undefined,
+      frameRateLimit: old?.settings?.frameRateLimit,
+      rdpGraphics: (p.protocol || "RDP") === "RDP" ? old?.settings?.rdpGraphics : undefined,
+      vncCompression: (p.protocol || "RDP") === "VNC" ? old?.settings?.vncCompression : undefined,
+      rdpDualScreen: (p.protocol || "RDP") === "RDP" && !!old?.settings?.rdpDualScreen,
+      vncQuality: (p.protocol || "RDP") === "VNC" ? old?.settings?.vncQuality : undefined,
+      fileTransfer: (p.protocol || "RDP") === "RDP" && !!old?.settings?.fileTransfer,
       fileClipboard: (p.protocol || "RDP") === "RDP" &&
         (p.fileClipboard ?? old?.settings?.fileClipboard ?? !old),
       clipboard:
@@ -501,8 +511,8 @@ export async function saveConnection(p: ConnectionInput, auth?: { login: Connect
   await refreshWorkspace();
   return mapConnection(saved);
 }
-export type ClipboardChanges = { clipboard?: "text" | "disabled"; fileClipboard?: boolean; vncClipboardEncoding?: string };
-export async function saveClipboardSettings(id: string, changes: ClipboardChanges) {
+export type SessionSettingChanges = { clipboard?: "text" | "disabled"; fileClipboard?: boolean; fileTransfer?: boolean; rdpDualScreen?: boolean; rdpColorDepth?: string; rdpGraphics?: string; frameRateLimit?: number; vncCompression?: number | null; vncQuality?: number | null; vncClipboardEncoding?: string };
+export async function saveSessionSettings(id: string, changes: SessionSettingChanges) {
   const connection = await api("/connections/" + id);
   const saved = await api("/connections/" + id, "PATCH", {
     ...connection,

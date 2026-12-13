@@ -42,6 +42,9 @@ type App struct {
 	limits            Limits
 	lockFile          *os.File
 	mu                sync.Mutex
+	transferMu        sync.Mutex
+	stationMu         sync.Mutex
+	stations          map[string]*fileStation
 	db                *sql.DB
 	vault             *secret.Vault
 	cfg               Config
@@ -95,8 +98,10 @@ func New(c Config) (*App, error) {
 	}
 	// Session snapshots cannot be resumed after restart. The exclusive app lock
 	// ensures no live gateway owns these directories.
-	if e := os.RemoveAll(filepath.Join(c.DataDir, "rdp-file-clipboard")); e != nil {
-		return nil, e
+	for _, name := range []string{"rdp-file-clipboard", "rdp-transfer"} {
+		if e := os.RemoveAll(filepath.Join(c.DataDir, name)); e != nil {
+			return nil, e
+		}
 	}
 	v, e := secret.Open(c.KeyPath)
 	if e != nil {
@@ -155,11 +160,17 @@ func terminal(s string) bool { return s == "CLOSED" || s == "FAILED" || s == "IN
 func (a *App) sweep() {
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
+	var nextTransferSweep time.Time
 	for {
 		select {
 		case <-a.done:
 			return
 		case now := <-t.C:
+			if now.After(nextTransferSweep) {
+				a.sweepTransferJobs(now)
+				a.sweepStations(now)
+				nextTransferSweep = now.Add(10 * time.Minute)
+			}
 			a.mu.Lock()
 			if a.stopping {
 				a.mu.Unlock()
@@ -376,6 +387,22 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.waitForCopiedText(w, r, u, sessionID)
 		return
 	}
+	if strings.HasPrefix(p, "/sessions/") {
+		id, subpath, _ := strings.Cut(strings.TrimPrefix(p, "/sessions/"), "/")
+		endpoint, upload, _ := strings.Cut(subpath, "/")
+		if endpoint == "clipboard-files" {
+			a.uploadClipboardFiles(w, r, u, id, upload)
+			return
+		}
+	}
+	if endpoint, id, _ := strings.Cut(strings.TrimPrefix(p, "/"), "/"); endpoint == "file-station" {
+		a.stationAPI(w, r, u, id)
+		return
+	}
+	if strings.HasPrefix(p, "/file-transfers/") {
+		a.fileTransferAPI(w, r, u, strings.Split(strings.TrimPrefix(p, "/"), "/"))
+		return
+	}
 	if p == "/tunnel" {
 		if !a.originAllowed(r) {
 			fail(w, 403, "FORBIDDEN", "来源无效")
@@ -429,7 +456,7 @@ func (a *App) route(w http.ResponseWriter, r *http.Request, u User, p string) {
 		if e == nil {
 			c.Close()
 		}
-		respond(w, 200, map[string]any{"version": a.cfg.Version, "engineReachable": e == nil, "engineVerified": false, "rdp": "待实机验证", "vnc": "待实机验证（密码或无密码）", "clipboard": "显式文本面板；兼容性待验证", "fileTransfer": false, "audio": false, "perUserLimit": a.limits.PerUser, "totalLimit": a.limits.Total, "idleTimeoutMinutes": a.limits.IdleMinutes, "maxDurationHours": a.limits.MaxHours})
+		respond(w, 200, map[string]any{"version": a.cfg.Version, "engineReachable": e == nil, "engineVerified": false, "rdp": "待实机验证", "vnc": "待实机验证（密码或无密码）", "clipboard": "显式文本面板；兼容性待验证", "fileTransfer": true, "audio": false, "perUserLimit": a.limits.PerUser, "totalLimit": a.limits.Total, "idleTimeoutMinutes": a.limits.IdleMinutes, "maxDurationHours": a.limits.MaxHours})
 		return
 	}
 	if p == "/session-summary" && method == "GET" {
@@ -733,6 +760,22 @@ func (a *App) writeObject(w http.ResponseWriter, r *http.Request, u User, kind, 
 			c.Settings.VNCClipboardEncoding = ""
 		} else if enc := c.Settings.VNCClipboardEncoding; enc != "" && enc != "UTF-8" && enc != "ISO8859-1" {
 			fail(w, 400, "INVALID_SETTINGS", "不支持的 VNC 剪贴板编码")
+			return
+		}
+		if c.Protocol != "rdp" {
+			c.Settings.RDPDualScreen = false
+			c.Settings.RDPColorDepth, c.Settings.RDPGraphics = "", ""
+		}
+		if c.Protocol != "vnc" {
+			c.Settings.VNCQuality, c.Settings.VNCCompression = nil, nil
+		}
+		colorDepth, graphics := c.Settings.RDPColorDepth, c.Settings.RDPGraphics
+		if !validFrameRateLimit(c.Settings.FrameRateLimit) ||
+			(colorDepth != "" && colorDepth != "16" && colorDepth != "32") ||
+			(graphics != "" && graphics != "off") ||
+			(c.Settings.VNCQuality != nil && (*c.Settings.VNCQuality < 0 || *c.Settings.VNCQuality > 9)) ||
+			(c.Settings.VNCCompression != nil && (*c.Settings.VNCCompression < 0 || *c.Settings.VNCCompression > 9)) {
+			fail(w, 400, "INVALID_SETTINGS", "画质设置无效")
 			return
 		}
 		if create && c.Protocol == "rdp" && c.Settings.FileClipboard == nil {

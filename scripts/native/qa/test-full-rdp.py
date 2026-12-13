@@ -87,6 +87,11 @@ try:
     params={'hostname':'127.0.0.1','port':'3389','username':username,'password':password,'security':'any','ignore-cert':'false','disable-audio':'false','cert-fingerprints':'sha256:'+fingerprint,'resize-method':'display-update'}
     if os.environ.get('QA_DOMAIN'):params['domain']=os.environ['QA_DOMAIN']
     if os.environ.get('QA_DISABLE_GFX')=='1':params['disable-gfx']='true';params['force-lossless']='true'
+    transfer_drive = root / 'transfer-drive'
+    if os.environ.get('QA_FILE_TRANSFER') == '1':
+        transfer_drive.mkdir(mode=0o700)
+        params.update({'enable-drive': 'true', 'drive-name': 'fnOS Transfer',
+                       'drive-path': str(transfer_drive)})
     send('connect',*(params.get(a,'') for a in args[1:]))
     seen=collections.Counter();started=time.monotonic();deadline=started+60;images={};valid_image=False
     audio_streams = {}
@@ -119,6 +124,84 @@ try:
             print('FULL RDP AUTH + LIVE IMAGE PASS',params['security'],'gfx disabled',params.get('disable-gfx','false'),'seconds',round(time.monotonic()-started,2),dict(seen),flush=True)
             break
     else:raise RuntimeError('no image '+str(dict(seen)))
+    if os.environ.get('QA_FILE_TRANSFER') == '1':
+        c.settimeout(18)
+
+        def next_matching(predicate):
+            deadline = time.monotonic() + 18
+            while time.monotonic() < deadline:
+                msg = read()
+                if msg[0] == 'sync':
+                    send('sync', msg[1])
+                if msg[0] == 'error':
+                    raise RuntimeError(str(msg))
+                if predicate(msg):
+                    return msg
+            raise AssertionError('file stream response timed out')
+
+        def upload(filename, data, expected=None, accepted=True):
+            send('file', 10, f'application/octet-stream;size={len(data) if expected is None else expected}', filename)
+            ack = next_matching(lambda msg: msg[:2] == ['ack', '10'])
+            assert (ack[3] == '0') == accepted, ack
+            if accepted:
+                for offset in range(0, len(data), 6048):
+                    send('blob', 10, base64.b64encode(data[offset:offset + 6048]).decode())
+                    assert next_matching(lambda msg: msg[:2] == ['ack', '10'])[3] == '0'
+            send('end', 10)
+
+        binary = bytes(range(256)) * 47
+        upload('upload.bin', binary)
+        upload('upload.bin', b'', accepted=False)
+        upload('incomplete.bin', b'12', expected=3)
+        for _ in range(40):
+            if not (transfer_drive / 'incomplete.bin').exists():
+                break
+            time.sleep(.05)
+        assert not (transfer_drive / 'incomplete.bin').exists()
+
+        # Test the redirected filesystem from the remote OS.
+        for _ in range(60):
+            result = subprocess.run(['runuser', '-u', 'rdpqa', '--',
+                      'find', '/home/rdpqa', '-name', 'upload.bin'],
+                      text=True, capture_output=True, timeout=5).stdout.splitlines()
+            if result:
+                mounted_upload = pathlib.Path(result[0])
+                break
+            time.sleep(.2)
+        else:
+            subprocess.run(['runuser', '-u', 'rdpqa', '--', 'ls', '-la',
+                            '/home/rdpqa', '/home/rdpqa/thinclient_drives'], check=False)
+            for log in pathlib.Path('/home/rdpqa').rglob('*chansrv*.log'):
+                print(log, log.read_text(errors='replace')[-6000:], flush=True)
+            raise AssertionError('XRDP did not mount the redirected drive')
+        assert subprocess.check_output(['runuser', '-u', 'rdpqa', '--',
+                                         'cat', str(mounted_upload)]) == binary
+        download_dir = mounted_upload.parent / 'Download'
+        def download(name, contents, directory=False):
+            begin = next_matching(lambda msg: msg[0] == 'file' and msg[3] == name)
+            expected = ('application/x-fnos-directory;size=0' if directory
+                        else 'application/octet-stream;size=' + str(len(contents)))
+            assert begin[2] == expected, begin
+            index = begin[1]
+            result = bytearray()
+            send('ack', index, 'OK', 0)
+            while True:
+                chunk = next_matching(lambda msg: msg[0] in ('blob', 'end') and msg[1] == index)
+                if chunk[0] == 'end':
+                    break
+                result.extend(base64.b64decode(chunk[2]))
+                send('ack', index, 'OK', 0)
+            assert result == contents
+
+        remote_user = ['runuser', '-u', 'rdpqa', '--']
+        subprocess.run(remote_user + ['mkdir', str(download_dir / 'folder')], check=True, timeout=8)
+        download('folder', b'', directory=True)
+        for name, contents in [('folder/download.bin', binary), ('empty.bin', b'')]:
+            subprocess.run(remote_user + ['tee', str(download_dir / name)], input=contents,
+                           stdout=subprocess.DEVNULL, check=True, timeout=8)
+            download(name.replace('/', chr(92)), contents)
+        print('RDP redirected-drive files and empty directory verified, including nested and empty files', flush=True)
+        c.settimeout(60)
     if not shadow:
         # Feed the XRDP session's sound sink the same PCM framing used by its
         # PulseAudio module. Match samples received through RDPSND and guacd.

@@ -7,7 +7,8 @@ COPY --from=native /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certific
 RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources
 ENV QA_UNICODE_XRDP=1
 FROM ${QA_BASE}
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xrdp xorgxrdp xserver-xorg-core openssl xterm xauth xclip dbus-x11 xfonts-base python3-pil && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xrdp xorgxrdp xserver-xorg-core openssl xterm xauth xclip dbus-x11 xfonts-base python3-pil fuse3 && rm -rf /var/lib/apt/lists/* && \
+    if ! command -v fusermount >/dev/null; then ln -s /usr/bin/fusermount3 /usr/local/bin/fusermount; fi
 RUN useradd --create-home --shell /bin/bash rdpqa && echo 'rdpqa:synthetic-rdp-qa-only' | chpasswd && \
     printf '#!/bin/sh\nexec xterm -geometry 80x24+20+20\n' > /home/rdpqa/.xsession && chmod 755 /home/rdpqa/.xsession && chown rdpqa:rdpqa /home/rdpqa/.xsession && \
     openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 1 -subj /CN=localhost -keyout /etc/xrdp/key.pem -out /etc/xrdp/cert.pem && \

@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import {
   BookOpen,
   History,
+  HardDrive,
   KeyRound,
   LogOut,
   Monitor,
@@ -13,7 +14,11 @@ import {
 } from 'lucide-vue-next'
 import { state, backend } from '../stores/app'
 import { openCommandPalette, toggleSidebar, ui } from '../stores/ui'
+import FileStation from './FileStation.vue'
+import BaseModal from './BaseModal.vue'
+import { stationProgress } from '../stores/file-station'
 
+const stationOpen = ref(false)
 const route = useRoute()
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 const shortcutHint = isMac ? '⌘K' : 'Ctrl K'
@@ -84,6 +89,12 @@ function openSearch() {
         >{{ item.count }}</span>
       </RouterLink>
 
+      <button type="button" class="flex h-11 w-full items-center gap-2.5 rounded-[9px] px-2 text-ui-13 font-medium hover:bg-sidebar-hover nav:h-9"
+        @click="toggleSidebar(false); stationOpen = true">
+        <HardDrive :size="16" :stroke-width="1.8" class="opacity-80" />
+        文件中转站<span v-if="stationProgress" class="ml-auto tabular-nums">{{ stationProgress }}</span>
+      </button>
+
       <div class="my-3 border-t border-sidebar-line"></div>
 
       <RouterLink
@@ -144,4 +155,7 @@ function openSearch() {
       </div>
     </div>
   </aside>
+  <BaseModal :open="stationOpen" title="文件中转站" @close="stationOpen = false">
+    <FileStation v-if="stationOpen" />
+  </BaseModal>
 </template>

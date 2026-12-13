@@ -12,7 +12,7 @@
 #include <unicode/ustring.h>
 
 #define FILE_MIME "application/x-fnos-rdp-files"
-#define FILE_LIMIT (256U * 1024 * 1024)
+#define FILE_LIMIT (2U << 30)
 #define FILE_COUNT 64
 #define DESCRIPTOR_SIZE 592
 #define RANGE_SIZE (128U * 1024)

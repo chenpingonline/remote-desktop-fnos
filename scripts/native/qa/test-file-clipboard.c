@@ -226,6 +226,54 @@ static void test_legacy_text(endpoint* ep) {
     }
 }
 
+static UINT32 negotiated_flags;
+static UINT capture_capabilities(CliprdrClientContext* ctx, const CLIPRDR_CAPABILITIES* caps) {
+    CLIPRDR_GENERAL_CAPABILITY_SET cap;
+    assert(caps->cCapabilitiesSets == 1);
+    memcpy(&cap, caps->capabilitySets, sizeof(cap));
+    negotiated_flags = cap.generalFlags;
+    return CHANNEL_RC_OK;
+}
+
+/* At 2 GiB the payload length sets bit 31 and the descriptor precedes
+ * the data. Read the last byte from a sparse snapshot without allocating it. */
+static void test_large_snapshot(endpoint* ep) {
+    ep->ctx.ClientCapabilities = capture_capabilities;
+    assert(!guac_rdp_cliprdr_send_capabilities(&ep->ctx));
+    assert(negotiated_flags & CB_HUGE_FILE_SUPPORT_ENABLED);
+    FILEDESCRIPTORW file = { .dwFlags = FD_FILESIZE, .nFileSizeLow = 1U << 31 };
+    file.cFileName[0] = 'x';
+    file_snapshot* target = &ep->rdp.clipboard->files->target;
+    BYTE* packed = NULL;
+    UINT32 length = 0;
+    assert(!cliprdr_serialize_file_list_ex(negotiated_flags, &file, 1, &packed, &length));
+    assert(snapshot_descriptors(target, packed, length));
+    free(packed);
+    target->fp = tmpfile();
+    assert(target->fp && !fseeko(target->fp, (off_t)length + file.nFileSizeLow - 1, SEEK_SET));
+    assert(fputc(42, target->fp) == 42 && !fflush(target->fp));
+    CLIPRDR_FILE_CONTENTS_REQUEST req = { .streamId = 728, .dwFlags = FILECONTENTS_SIZE };
+    BYTE size[8] = {0, 0, 0, 128};
+    expected = size;
+    expected_length = sizeof(size);
+    assert(!file_requested(&ep->ctx, &req));
+    BYTE last = 42;
+    expected = &last;
+    expected_length = 1;
+    req.dwFlags = FILECONTENTS_RANGE;
+    req.nPositionLow = file.nFileSizeLow - 1;
+    req.cbRequested = 2;
+    assert(!file_requested(&ep->ctx, &req));
+    snapshot_close(target);
+    file.nFileSizeLow++;
+    assert(!cliprdr_serialize_file_list_ex(negotiated_flags, &file, 1, &packed, &length));
+    assert(!snapshot_descriptors(target, packed, length));
+    free(packed);
+    expected = NULL;
+    expected_length = 0;
+    puts("CLIPRDR verified 2 GiB size, final byte and rejection one byte above.");
+}
+
 int main(void) {
     char root[] = "/tmp/rdp-test-XXXXXX";
     assert(mkdtemp(root));
@@ -238,6 +286,7 @@ int main(void) {
     assert(!mkdir(src, 0700) && !mkdir(dst, 0700));
     endpoint a = {0}, b = {0};
     setup(&a, src); setup(&b, dst);
+    test_large_snapshot(&b);
     for (size_t i = 0; i < sizeof(original); i++) original[i] = i * 137U;
     FILEDESCRIPTORW files[2] = {0};
     files[0].dwFlags = files[1].dwFlags = FD_FILESIZE | FD_ATTRIBUTES;

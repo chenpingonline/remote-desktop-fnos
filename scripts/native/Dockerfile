@@ -52,10 +52,16 @@ COPY patch-nla-account-auth.py /tmp/patch-nla-account-auth.py
 RUN python3 /tmp/patch-nla-account-auth.py && make -C src/protocols/rdp -j4 && make -C src/protocols/rdp install
 COPY file-clipboard.c src/protocols/rdp/channels/file-clipboard.c
 COPY patch-file-clipboard.py /tmp/patch-file-clipboard.py
+COPY patch-file-transfer.py /tmp/patch-file-transfer.py
+COPY patch-dual-screen.py /tmp/patch-dual-screen.py
 COPY rdp-horizontal-wheel.patch /tmp/rdp-horizontal-wheel.patch
-RUN python3 /tmp/patch-file-clipboard.py && patch -p1 < /tmp/rdp-horizontal-wheel.patch && make -C src/protocols/rdp -j4 LIBS="$(pkg-config --libs icu-uc)" && make -C src/protocols/rdp install
+RUN python3 /tmp/patch-file-clipboard.py && python3 /tmp/patch-file-transfer.py && python3 /tmp/patch-dual-screen.py && patch -p1 < /tmp/rdp-horizontal-wheel.patch && make -C src/protocols/rdp -j4 LIBS="$(pkg-config --libs icu-uc)" && make -C src/protocols/rdp install
 COPY vnc-clipboard-write.patch /tmp/vnc-clipboard-write.patch
 RUN patch -p1 < /tmp/vnc-clipboard-write.patch && make -C src/protocols/vnc -j4 && make -C src/protocols/vnc install
+COPY patch-frame-rate-limit.py /tmp/patch-frame-rate-limit.py
+RUN python3 /tmp/patch-frame-rate-limit.py && make -C src/libguac -j4 && make -C src/libguac install && \
+    make -C src/protocols/rdp -j4 LIBS="$(pkg-config --libs icu-uc)" && make -C src/protocols/rdp install && \
+    make -C src/protocols/vnc -j4 && make -C src/protocols/vnc install
 RUN mkdir -p /out/bin /out/lib /out/licenses && cp /opt/remote-desktop/sbin/guacd /out/bin/ && cp -aL /opt/remote-desktop/lib/*.so* /out/lib/ && cp LICENSE /out/licenses/Guacamole-LICENSE && cp NOTICE /out/licenses/Guacamole-NOTICE && dpkg-query -W > /out/dependencies.tsv && \
  install -D -m644 /opt/remote-desktop/lib/freerdp3/libguac-common-svc-client.so /out/lib/freerdp3/libguac-common-svc-client.so && \
  find /opt/remote-desktop -type f -name '*.so*' -o -name guacd | xargs ldd | awk '/=> \/(usr\/)?lib/{print $3}' | sort -u | while read lib; do case "$lib" in */libc.so.*|*/libm.so.*|*/libpthread.so.*|*/libdl.so.*|*/librt.so.*|*/ld-linux*) ;; *) cp -L "$lib" /out/lib/ ;; esac; done && \

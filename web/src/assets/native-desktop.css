@@ -1035,6 +1035,17 @@
 }
 
 .native-desktop .clipboard-attention { width: 6px; height: 6px; border-radius: 50%; background: var(--danger); flex-shrink: 0; }
+.native-desktop .clipboard-attention.clipboard-files-ready { background: var(--accent-strong); }
+.native-desktop .clipboard-indicator { position: relative; display: grid; place-items: center; inline-size: 28px; block-size: 18px; flex: none; }
+.native-desktop .clipboard-indicator .clipboard-attention { position: absolute; inset-block-start: 0; inset-inline-end: 1px; }
+.native-desktop .clipboard-percent { font-size: 10px; line-height: 1; font-weight: 700; font-variant-numeric: tabular-nums; }
+.native-desktop .clipboard-placing { animation: clipboard-placing 900ms linear infinite; }
+.native-desktop .clipboard-sent { color: var(--accent-strong); }
+@keyframes clipboard-placing { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) {
+  .native-desktop .clipboard-placing { animation: none; }
+}
+
 
 /* Session tabs remain in flow; only the remote controls overlay the framebuffer. */
 .native-desktop .sidebar-toggle { margin: 0; }
@@ -1214,7 +1225,7 @@
 .native-desktop .content-size-options > button { min-height: 28px; font-size: 12px; border-radius: 7px; color: var(--text-2); }
 .native-desktop .content-size-options > button[aria-checked="true"] { background: var(--accent); color: var(--accent-ink); font-weight: 650; }
 .native-desktop .session-key-actions > button { min-height: 32px; padding: 5px 6px; border-color: var(--border-strong); border-radius: 10px; font-size: 12px; color: var(--text-2); }
-.native-desktop .clipboard { z-index: 20; width: 360px; max-width: calc(100% - 24px); max-height: calc(100% - 24px); right: 12px; bottom: 12px; padding: 0; gap: 0; overflow: hidden; }
+.native-desktop .clipboard { z-index: 20; width: 360px; max-width: calc(100% - 24px); max-height: calc(100% - 24px - var(--remote-header-inset, 0px)); right: 12px; bottom: 12px; padding: 0; gap: 0; overflow: hidden; }
 .native-desktop .clipboard-body { display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow: auto; padding: 16px; }
 .native-desktop .clipboard textarea { min-height: 110px; height: 140px; max-height: 32vh; border: 1px solid var(--border-strong); border-radius: 10px; padding: 10px 12px; background: var(--surface); font-size: 13px; line-height: 1.55; }
 .native-desktop .clipboard-actions { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -1244,7 +1255,7 @@
   .native-desktop .clipboard-heading button { width: 44px; }
 }
 
-/* One persistent session bar; desktop pixels stay free of floating controls. */
+/* Session tabs and controls share a single header. */
 .remote-session-header { display: flex; align-items: center; gap: 16px; min-height: 52px; flex-shrink: 0; padding: 0 12px; border-bottom: 1px solid var(--border); background: var(--surface); }
 .remote-tab-group { display: flex; align-items: center; flex: 1; min-width: 0; gap: 6px; }
 .remote-session-tabs { display: flex; min-width: 0; overflow-x: auto; gap: 4px; scrollbar-width: thin; }
@@ -1271,7 +1282,7 @@
 .native-desktop .integrated-tools .desktop-actions > button:hover { background: var(--surface-3); color: var(--text); }
 .native-desktop .integrated-tools .desktop-actions > .session-settings-active { background: var(--surface-2); color: var(--brand); }
 /* Keep retry settings above the connection progress layer (z-index: 30). */
-.native-desktop .desktop-overlay.integrated-overlay { top: 0; left: auto; right: 12px; width: 0; max-width: none; padding: 0; border: 0; box-shadow: none; background: transparent; z-index: 40; }
+.native-desktop .desktop-overlay.integrated-overlay { top: var(--remote-header-inset, 0px); left: auto; right: 12px; width: 0; max-width: none; padding: 0; border: 0; box-shadow: none; background: transparent; z-index: 40; }
 .native-desktop .integrated-overlay .session-settings { top: 10px; right: 0; width: min(440px, calc(100vw - 24px)); max-width: calc(100vw - 24px); }
 .native-desktop .integrated-overlay .desktop-message { position: absolute; top: 10px; right: 0; width: min(440px, calc(100vw - 24px)); height: auto; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
 @media (max-width: 1000px) {
@@ -1664,3 +1675,130 @@ html[data-theme='dark'] .remote-compact .remote-session-tab.is-active {
 .native-desktop .session-wallpaper-switch:checked { background: var(--accent); }
 .native-desktop .session-wallpaper-switch:checked::after { left: 16px; }
 .native-desktop .session-wallpaper-switch:focus-visible { outline: 2px solid var(--accent-strong); outline-offset: 3px; }
+
+.native-desktop .file-transfer {
+  width: 400px;
+}
+.native-desktop .file-transfer-body details {
+  font-size: 13px;
+  color: var(--text);
+}
+.native-desktop .file-transfer-body summary {
+  cursor: pointer;
+}
+.native-desktop .file-transfer-body details p {
+  margin-top: 6px;
+  color: var(--text-2);
+  line-height: 1.5;
+}
+.native-desktop .transfer-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.native-desktop .transfer-list > li {
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.native-desktop .transfer-row,
+.native-desktop .transfer-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.native-desktop .transfer-row strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.native-desktop .transfer-meta,
+.native-desktop .transfer-notice {
+  font-size: 13px;
+  color: var(--text-2);
+}
+.native-desktop .transfer-list progress {
+  display: block;
+  width: 100%;
+  height: 8px;
+  margin-top: 6px;
+  accent-color: var(--accent);
+}
+
+.native-desktop .custom-resolution {
+  display: grid;
+  gap: 8px;
+  margin: 4px 0 10px;
+}
+.native-desktop .custom-resolution-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 32px;
+}
+.native-desktop .custom-resolution-fields label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  color: var(--text);
+  font-weight: 600;
+}
+.native-desktop .custom-resolution-fields label:nth-child(2) {
+  justify-content: flex-end;
+}
+.native-desktop .custom-resolution-fields input {
+  width: min(100%, 6.5rem);
+  min-width: 0;
+  padding: 4px 8px;
+}
+.native-desktop .custom-resolution > button {
+  justify-self: end;
+}
+.native-desktop .desktop-actions .desktop-screen-select {
+  flex: 0 0 auto;
+}
+@media (max-width: 420px) {
+  .native-desktop .custom-resolution-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .native-desktop .custom-resolution-fields label:nth-child(2) {
+    justify-content: flex-start;
+  }
+}
+.native-desktop .display-rate {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 12px;
+  margin: 8px 0 0;
+  font-size: 13px;
+}
+.native-desktop .display-rate dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.native-desktop .quality-options > .session-row {
+  margin-top: 8px;
+}
+.native-desktop .quality-options .app-select {
+  margin-top: 0;
+}
+.native-desktop .transfer-row > a {
+  flex-shrink: 0;
+  font-weight: 600;
+  color: var(--brand);
+}
+.native-desktop .transfer-row > button {
+  flex-shrink: 0;
+}
+
+.native-desktop .clipboard-modes { display: flex; gap: 3px; padding: 3px; border-radius: 11px; background: var(--surface-3); }
+.native-desktop .clipboard-modes button { flex: 1; min-height: 30px; padding: 4px 8px; color: var(--text-2); font-size: 13px; font-weight: 600; background: transparent; border: 0; border-radius: 8px; }
+.native-desktop .clipboard-modes button[aria-pressed="true"] { color: var(--text); background: var(--surface); box-shadow: 0 1px 3px #0002; }
+@media (max-width: 600px) {
+  .native-desktop .clipboard-modes button { min-height: 42px; }
+}

@@ -3,19 +3,20 @@ export const resolutionOptions = [
   ...[[1280, 720], [1600, 900], [1920, 1080], [1920, 1200], [2560, 1440], [3840, 2160]].map(([width, height]) => ({ value: `${width}x${height}`, label: `${width} × ${height}` })),
 ];
 export function fixedResolution(mode: string, dpi = 96) {
-  if (mode === "auto" || !resolutionOptions.some(option => option.value === mode)) return undefined;
+  if (!/^\d{3,4}x\d{3,4}$/.test(mode)) return undefined;
   const [width, height] = mode.split("x").map(Number);
+  if (width < 320 || width > 4096 || height < 200 || height > 2160 || mode !== `${width}x${height}`) return undefined;
   return { width, height, dpi };
 }
 export function loadResolutionMode(protocol: string) {
   if (protocol !== "rdp") return "auto";
   try {
     const mode = localStorage.getItem(`remote-desktop.resolution.${protocol}`) || "auto";
-    return resolutionOptions.some(option => option.value === mode) ? mode : "auto";
+    return fixedResolution(mode) ? mode : "auto";
   } catch { return "auto"; }
 }
 export function saveResolutionMode(protocol: string, mode: string) {
-  if (!resolutionOptions.some(option => option.value === mode)) return;
+  if (mode !== "auto" && !fixedResolution(mode)) return;
   try { localStorage.setItem(`remote-desktop.resolution.${protocol}`, mode); } catch { /* Current session remains usable. */ }
 }
 // RDP supports desktop scaling from 100% to 200% in this application.

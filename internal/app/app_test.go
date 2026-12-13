@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"remote-desktop/internal/guac"
 	"remote-desktop/internal/rdpcert"
@@ -162,6 +163,8 @@ func TestTicketCompetitionAndDisplayReadiness(t *testing.T) {
 	audioHandshake := make(chan bool, 1)
 	display := make(chan struct{})
 	resized := make(chan []string, 1)
+	driveDirectory := make(chan string, 1)
+	forwardedFiles := make(chan []string, 3)
 	go func() {
 		c, e := listener.Accept()
 		if e != nil {
@@ -170,7 +173,7 @@ func TestTicketCompetitionAndDisplayReadiness(t *testing.T) {
 		defer c.Close()
 		d := guac.NewDecoder(c)
 		d.Read()
-		c.Write([]byte(guac.Encode("args", "VERSION_1_5_0", "hostname", "disable-audio")))
+		c.Write([]byte(guac.Encode("args", "VERSION_1_5_0", "hostname", "disable-audio", "enable-drive", "drive-path")))
 		var pcm, playback bool
 		for i := 0; i < 6; i++ {
 			parts, err := d.Read()
@@ -181,7 +184,10 @@ func TestTicketCompetitionAndDisplayReadiness(t *testing.T) {
 			case "audio":
 				pcm = strings.Join(parts, ",") == "audio,audio/L16,audio/L8"
 			case "connect":
-				playback = parts[len(parts)-1] == "false"
+				playback = len(parts) == 6 && parts[3] == "false"
+				if playback && parts[4] == "true" {
+					driveDirectory <- parts[5]
+				}
 			}
 		}
 		audioHandshake <- pcm && playback
@@ -193,15 +199,25 @@ func TestTicketCompetitionAndDisplayReadiness(t *testing.T) {
 			if err != nil {
 				return
 			}
-			if parts[0] == "size" {
+			switch parts[0] {
+			case "size":
 				resized <- parts
+			case "file", "blob", "end":
+				forwardedFiles <- parts
 			}
 		}
 	}()
 	srv := httptest.NewTLSServer(a)
 	defer srv.Close()
 	a.cfg.Origin = srv.URL
-	sid := createSession(t, a, fixture(t, a))
+	id := fixture(t, a)
+	var connection Connection
+	if err := a.get("connections", id, "alice", &connection); err != nil {
+		t.Fatal(err)
+	}
+	connection.Settings.FileTransfer = true
+	object(t, call(a, "alice", "PATCH", "/connections/"+id, connection))
+	sid := createSession(t, a, id)
 	ticket := object(t, call(a, "alice", "POST", "/sessions/"+sid+"/ticket", nil))["ticket"].(string)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -267,12 +283,37 @@ func TestTicketCompetitionAndDisplayReadiness(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("resize not forwarded to guacd")
 	}
+	var drive string
+	select {
+	case drive = <-driveDirectory:
+		info, err := os.Stat(drive)
+		if err != nil || !info.IsDir() || info.Mode().Perm() != 0700 {
+			t.Fatalf("expected private transfer directory, got %v (%v)", info, err)
+		}
+	case <-ctx.Done():
+		t.Fatal("RDP drive was not negotiated")
+	}
+	for _, want := range [][]string{{"file", "10", uploadMIME + "3", "test.txt"}, {"blob", "10", "YWJj"}, {"end", "10"}} {
+		if err := ws.Write(ctx, websocket.MessageText, []byte(guac.Encode(want...))); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case got := <-forwardedFiles:
+			if guac.Encode(got...) != guac.Encode(want...) {
+				t.Fatalf("unexpected file instruction: %v", got)
+			}
+		case <-ctx.Done():
+			t.Fatalf("missing forwarded file instruction: %v", want)
+		}
+	}
 	ws.Write(ctx, websocket.MessageText, []byte(guac.Encode("disconnect")))
 	deadline := time.Now().Add(time.Second)
 	closed := false
 	for time.Now().Before(deadline) {
 		a.mu.Lock()
 		closed = a.sessions[sid].State == "CLOSED"
+		_, driveErr := os.Stat(drive)
+		closed = closed && os.IsNotExist(driveErr)
 		a.mu.Unlock()
 		if closed {
 			break
@@ -280,7 +321,7 @@ func TestTicketCompetitionAndDisplayReadiness(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 	if !closed {
-		t.Fatal("explicit disconnect not CLOSED")
+		t.Fatal("explicit disconnect did not close the session and remove its transfer drive")
 	}
 	object(t, call(a, "alice", "DELETE", "/sessions/"+sid, nil))
 	ws.CloseNow()

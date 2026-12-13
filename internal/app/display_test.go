@@ -181,3 +181,21 @@ func TestSessionUsesSavedWallpaperAndAllowsOverride(t *testing.T) {
 		}
 	}
 }
+
+func TestFrameRateLimitNegotiation(t *testing.T) {
+	for _, protocol := range []string{"rdp", "vnc"} {
+		session := &Session{Config: Connection{Protocol: protocol}}
+		if _, ok := params(session)["fnos-max-fps"]; ok {
+			t.Fatalf("%s auto must preserve the default native cadence", protocol)
+		}
+		session.Config.Settings.FrameRateLimit = 30
+		if got := params(session)["fnos-max-fps"]; got != "30" {
+			t.Fatalf("%s frame rate limit = %q", protocol, got)
+		}
+	}
+	for _, value := range []int{-1, 10, 45, 144} {
+		if validFrameRateLimit(value) {
+			t.Fatalf("accepted unsupported frame rate %d", value)
+		}
+	}
+}

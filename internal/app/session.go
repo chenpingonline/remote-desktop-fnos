@@ -16,6 +16,7 @@ import (
 	"remote-desktop/internal/rdpcert"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -73,7 +74,7 @@ func (a *App) sessionAPI(w http.ResponseWriter, r *http.Request, u User, id stri
 		if s.TicketExpiry.After(s.ExpiresAt) {
 			s.TicketExpiry = s.ExpiresAt
 		}
-		respond(w, 200, map[string]any{"ticket": ticket, "expiresAt": s.TicketExpiry, "webSocketPath": Prefix + "/api/v1/tunnel", "subprotocol": "guacamole"})
+		respond(w, 200, map[string]any{"ticket": ticket, "expiresAt": s.TicketExpiry, "webSocketPath": Prefix + "/api/v1/tunnel", "subprotocol": "guacamole", "resumableFileTransfer": s.Config.Protocol == "rdp" && s.Config.Settings.FileTransfer})
 		return
 	}
 	if r.Method != "POST" || id != "" {
@@ -209,8 +210,20 @@ func validRenderMode(mode string) bool {
 	return mode == "balanced" || mode == "clear" || mode == "smooth"
 }
 
+func validFrameRateLimit(limit int) bool {
+	switch limit {
+	case 0, 15, 30, 60:
+		return true
+	default:
+		return false
+	}
+}
+
 func params(s *Session) map[string]string {
 	p := map[string]string{"hostname": s.Config.Host, "port": strconv.Itoa(s.Config.Port), "username": s.Login.Username, "password": s.Login.Password, "domain": s.Login.Domain, "ignore-cert": "false", "disable-audio": "true", "enable-drive": "false", "enable-printing": "false", "enable-sftp": "false", "read-only": "false", "resize-method": "none", "disable-copy": "true", "disable-paste": "true"}
+	if limit := s.Config.Settings.FrameRateLimit; limit != 0 && validFrameRateLimit(limit) {
+		p["fnos-max-fps"] = strconv.Itoa(limit)
+	}
 	if s.Config.Protocol == "rdp" {
 		p["resize-method"] = "display-update"
 		p["enable-wallpaper"] = strconv.FormatBool(s.Wallpaper == nil || *s.Wallpaper)
@@ -221,11 +234,23 @@ func params(s *Session) map[string]string {
 			p["force-lossless"] = "true"
 			p["disable-gfx"] = "true"
 		}
+		if depth := s.Config.Settings.RDPColorDepth; depth != "" {
+			p["color-depth"] = depth
+		}
+		if s.Config.Settings.RDPGraphics == "off" || s.Config.Settings.RDPColorDepth == "16" {
+			p["disable-gfx"] = "true"
+		}
 		p["enable-font-smoothing"] = "true"
 		// Match negotiated pixels/DPI instead of letting guacd rescale size updates.
 		p["width"] = strconv.Itoa(s.Display.Width)
 		p["height"] = strconv.Itoa(s.Display.Height)
 		p["dpi"] = strconv.Itoa(s.Display.DPI)
+		if s.Config.Settings.RDPDualScreen {
+			// A fixed RDP layout must never receive single-display size requests.
+			p["resize-method"] = "none"
+			p["width"], p["height"], p["dpi"] = "3840", "1080", "96"
+			p["fnos-dual-screen"] = "true"
+		}
 		p["security"] = "any"
 		if s.Config.Settings.RDPTLS10Compat {
 			p["tls10-compat"] = "true"
@@ -252,6 +277,12 @@ func params(s *Session) map[string]string {
 		if s.RenderMode == "smooth" {
 			p["quality-level"] = "4"
 			p["compress-level"] = "1"
+		}
+		if s.RenderMode != "clear" && s.Config.Settings.VNCQuality != nil {
+			p["quality-level"] = strconv.Itoa(*s.Config.Settings.VNCQuality)
+		}
+		if s.Config.Settings.VNCCompression != nil {
+			p["compress-level"] = strconv.Itoa(*s.Config.Settings.VNCCompression)
 		}
 	}
 	if s.Config.Settings.Clipboard == "text" {
@@ -317,10 +348,34 @@ func (a *App) tunnel(w http.ResponseWriter, r *http.Request, u User) {
 	s.Login = Credential{}
 	a.mu.Unlock()
 	defer cancel()
+	fileTransfer := s.Config.Protocol == "rdp" && s.Config.Settings.FileTransfer
+	if fileTransfer {
+		root, err := filepath.Abs(filepath.Join(a.cfg.DataDir, "rdp-transfer"))
+		if err == nil {
+			err = os.MkdirAll(root, 0700)
+		}
+		var dir string
+		if err == nil {
+			dir, err = os.MkdirTemp(root, "session-")
+		}
+		if err != nil {
+			a.mu.Lock()
+			a.closeLocked(s, "IO_ERROR", true)
+			a.mu.Unlock()
+			fail(w, 500, "IO_ERROR", "无法创建文件传输目录")
+			return
+		}
+		defer os.RemoveAll(dir)
+		a.mu.Lock()
+		s.transferPath = dir
+		a.mu.Unlock()
+		p["enable-drive"] = "true"
+		p["drive-path"] = dir
+		p["drive-name"] = "fnOS Transfer"
+	}
 	fileClipboard := s.Config.Protocol == "rdp" && s.Config.Settings.FileClipboard != nil && *s.Config.Settings.FileClipboard
 	if fileClipboard {
-		owner := fmt.Sprintf("%x", sha256.Sum256([]byte(s.Owner)))
-		dir, err := filepath.Abs(filepath.Join(a.cfg.DataDir, "rdp-file-clipboard", owner, s.ID))
+		dir, err := filepath.Abs(filepath.Join(a.clipboardRoot(s.Owner), s.ID))
 		if err != nil || os.MkdirAll(dir, 0700) != nil {
 			a.mu.Lock()
 			a.closeLocked(s, "IO_ERROR", true)
@@ -329,6 +384,9 @@ func (a *App) tunnel(w http.ResponseWriter, r *http.Request, u User) {
 			return
 		}
 		defer os.RemoveAll(dir)
+		a.mu.Lock()
+		s.clipboardPath = dir
+		a.mu.Unlock()
 		p["file-clipboard-path"] = dir
 	}
 	ws, e := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"guacamole"}, OriginPatterns: []string{webSocketOriginHost(r)}})
@@ -390,8 +448,24 @@ func (a *App) tunnel(w http.ResponseWriter, r *http.Request, u User) {
 		return
 	}
 	up.SetDeadline(time.Time{})
+	var writeMu sync.Mutex
+	writeUpstream := func(parts ...string) error {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		up.SetWriteDeadline(time.Now().Add(10 * time.Second))
+		_, err := io.WriteString(up, guac.Encode(parts...))
+		return err
+	}
+	captureDownloads := fileTransfer && r.URL.Query().Get("transfer") == "resumable"
+	scope := transferScope(s.Owner, s.ConnectionID)
 	errs := make(chan string, 2)
 	go func() {
+		captures := make(map[string]*capturedFile)
+		defer func() {
+			for _, capture := range captures {
+				a.finishCapture(capture, false)
+			}
+		}()
 		var incomingCopy copyStream
 		seenDisplay := false
 		for {
@@ -400,6 +474,54 @@ func (a *App) tunnel(w http.ResponseWriter, r *http.Request, u User) {
 			if e != nil {
 				errs <- "UPSTREAM_DISCONNECTED"
 				return
+			}
+			if captureDownloads && len(parts) >= 2 {
+				index := parts[1]
+				switch parts[0] {
+				case "file":
+					if len(parts) != 4 || len(captures) >= 32 || captures[index] != nil {
+						_ = writeUpstream("ack", index, "Download unavailable", "256")
+						continue
+					}
+					capture, err := a.beginCapture(scope, parts[2], parts[3])
+					if err != nil {
+						_ = writeUpstream("ack", index, "Download unavailable", "256")
+						_ = writeWS("file-notice", "暂存不可用，请检查文件大小、名称和剩余空间")
+						continue
+					}
+					captures[index] = capture
+					if writeUpstream("ack", index, "OK", "0") != nil {
+						errs <- "IO_ERROR"
+						return
+					}
+					continue
+				case "blob", "end":
+					capture := captures[index]
+					if capture == nil {
+						break
+					}
+					if parts[0] == "end" {
+						delete(captures, index)
+						if a.finishCapture(capture, true) {
+							_ = writeWS("file-ready", capture.id)
+						} else {
+							_ = writeWS("file-notice", "远端文件接收不完整，请重新发送")
+						}
+						continue
+					}
+					if len(parts) != 3 || capture.consume(parts[2]) != nil {
+						delete(captures, index)
+						a.finishCapture(capture, false)
+						_ = writeUpstream("ack", index, "Download failed", "256")
+						_ = writeWS("file-notice", "无法保存远端文件，请重新发送")
+						continue
+					}
+					if writeUpstream("ack", index, "OK", "0") != nil {
+						errs <- "IO_ERROR"
+						return
+					}
+					continue
+				}
 			}
 			if copies != nil {
 				incomingCopy.observe(copies, parts)
@@ -434,6 +556,7 @@ func (a *App) tunnel(w http.ResponseWriter, r *http.Request, u User) {
 	}()
 	go func() {
 		remaining := map[string]int{}
+		var upload fileUpload
 		for {
 			typ, b, e := ws.Read(ctx)
 			if e != nil {
@@ -476,7 +599,7 @@ func (a *App) tunnel(w http.ResponseWriter, r *http.Request, u User) {
 					copies.join(parts[1], true)
 					continue
 				case "size":
-					if s.Config.Protocol != "rdp" || !validDisplayResize(parts) {
+					if s.Config.Protocol != "rdp" || s.Config.Settings.RDPDualScreen || !validDisplayResize(parts) {
 						errs <- "PROTOCOL_ERROR"
 						return
 					}
@@ -486,7 +609,7 @@ func (a *App) tunnel(w http.ResponseWriter, r *http.Request, u User) {
 					s.LastInput = time.Now()
 					a.mu.Unlock()
 				case "clipboard":
-					if len(parts) != 3 || len(remaining) >= 4 ||
+					if len(parts) != 3 || len(remaining) >= 4 || parts[1] == upload.index ||
 						!((s.Config.Settings.Clipboard == "text" && validTextClipboard(s.Config.Protocol, parts[2])) ||
 							(fileClipboard && parts[2] == "application/x-fnos-rdp-files")) {
 						errs <- "PROTOCOL_ERROR"
@@ -497,10 +620,22 @@ func (a *App) tunnel(w http.ResponseWriter, r *http.Request, u User) {
 						// A single 97-byte capability fits in 132 base64 characters.
 						remaining[parts[1]] = 132
 					}
+				case "file":
+					if !fileTransfer || captureDownloads || !upload.begin(parts, remaining) {
+						errs <- "PROTOCOL_ERROR"
+						return
+					}
 				case "blob":
 					if len(parts) != 3 {
 						errs <- "PROTOCOL_ERROR"
 						return
+					}
+					if upload.index != "" && parts[1] == upload.index {
+						if !upload.consume(parts[2]) {
+							errs <- "PROTOCOL_ERROR"
+							return
+						}
+						break
 					}
 					budget, ok := remaining[parts[1]]
 					if !ok || len(parts[2]) > budget {
@@ -514,6 +649,9 @@ func (a *App) tunnel(w http.ResponseWriter, r *http.Request, u User) {
 						return
 					}
 					delete(remaining, parts[1])
+					if upload.index == parts[1] {
+						upload.index = ""
+					}
 				case "ack":
 				case "disconnect":
 					errs <- "USER_CLOSED"
@@ -522,8 +660,7 @@ func (a *App) tunnel(w http.ResponseWriter, r *http.Request, u User) {
 					errs <- "PROTOCOL_ERROR"
 					return
 				}
-				up.SetWriteDeadline(time.Now().Add(10 * time.Second))
-				if _, e = io.WriteString(up, guac.Encode(parts...)); e != nil {
+				if e = writeUpstream(parts...); e != nil {
 					errs <- "IO_ERROR"
 					return
 				}

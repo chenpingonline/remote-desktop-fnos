@@ -24,3 +24,18 @@ Shadow 默认验证 GFX；使用 `-e QA_DISABLE_GFX=1` 覆盖无损兼容路径�
 docker build --platform linux/amd64 --build-arg NATIVE_IMAGE="remote-desktop-native:guac1.6.0-freerdp${version}-amd64" --build-arg QA_BASE=unicode -t remote-desktop-unicode-rdp-qa scripts/native/qa
 docker run --rm --platform linux/amd64 --network none remote-desktop-unicode-rdp-qa
 ```
+
+文件传输回归通过 XRDP 的重定向盘逐字节比对文件，覆盖同名保护、未写完的上传、嵌套目录和空文件下载。测试容器需要 FUSE，在已构建的 QA 镜像上执行：
+
+```bash
+docker run --rm --platform linux/amd64 --network none --device /dev/fuse \
+  --cap-add SYS_ADMIN --security-opt apparmor=unconfined \
+  -e QA_FILE_TRANSFER=1 remote-desktop-full-rdp-qa
+```
+
+在构建好的原生镜像中检查传输盘单文件和会话写入上限，使用稀疏文件测试边界。
+
+```bash
+docker run --rm --platform linux/amd64 --network none -v "$PWD/scripts/native/qa:/qa:ro" \
+  "remote-desktop-native:guac1.6.0-freerdp${version}-amd64" sh /qa/test-transfer-limits.sh
+```

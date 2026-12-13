@@ -23,7 +23,7 @@ replace("user.c", "if (!settings->disable_paste)", "if (settings->file_clipboard
 replace("channels/cliprdr.h", "    UINT requested_format;", "    UINT requested_format;\n    struct file_clipboard* files;")
 c = "channels/cliprdr.c"
 replace(c, "#include <assert.h>", '#include "file-clipboard.c"\n\n#include <assert.h>')
-replace(c, ".generalFlags = CB_USE_LONG_FORMAT_NAMES", ".generalFlags = CB_USE_LONG_FORMAT_NAMES | (file_directory(clipboard) ? CB_STREAM_FILECLIP_ENABLED | CB_FILECLIP_NO_FILE_PATHS : 0)")
+replace(c, ".generalFlags = CB_USE_LONG_FORMAT_NAMES", ".generalFlags = CB_USE_LONG_FORMAT_NAMES | (file_directory(clipboard) ? CB_STREAM_FILECLIP_ENABLED | CB_FILECLIP_NO_FILE_PATHS | CB_HUGE_FILE_SUPPORT_ENABLED : 0)")
 # CLIPRDR data replies carry no format ID. Text-only sessions need the same
 # one-outstanding-request rule as sessions which also redirect files.
 path = root / c

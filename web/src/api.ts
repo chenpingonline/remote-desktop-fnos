@@ -69,14 +69,15 @@ export async function api<T = any>(
     if (identity !== requestIdentity)
       throw new Error("登录用户已改变，请重新打开应用后保存");
     const requestToken = csrf;
+    const binary = body instanceof Blob;
     const response = await fetch(base + path, {
       method,
       headers: {
         ...originHeaders(),
-        "Content-Type": "application/json",
+        "Content-Type": binary ? "application/octet-stream" : "application/json",
         "X-CSRF-Token": requestToken,
       },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: binary ? body : body === undefined ? undefined : JSON.stringify(body),
     });
     const result = await response.json();
     // This explicit server error is emitted before mutation. Never replay a

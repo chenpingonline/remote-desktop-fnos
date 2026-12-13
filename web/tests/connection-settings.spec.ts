@@ -85,7 +85,7 @@ test('clipboard changes are saved per connection and applied on reconnect', asyn
   await page.goto(preview + '?workspace&rdp&files');
   const settings = page.getByRole('button', { name: '会话设置', exact: true });
   await settings.click();
-  const files = page.getByRole('switch', { name: '跨会话文件剪贴板' });
+  const files = page.getByRole('switch', { name: '文件剪贴板' });
   await expect(files).toBeChecked();
   await files.uncheck();
   await page.getByRole('button', { name: '重新连接并应用' }).click();

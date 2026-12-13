@@ -15,10 +15,12 @@ const textPreview = new URLSearchParams(location.search).has('text-clipboard');
 const holdTextAcknowledgements = new URLSearchParams(location.search).has('hold-text-acks');
 const textTrace: string[] = [];
 (window as any).__textTrace = textTrace;
+const uploadedFiles: { name: string; size: string; data: string }[] = [];
+(window as any).__uploadedFiles = uploadedFiles;
 const fileTrace: string[] = [];
 (window as any).__fileTrace = fileTrace;
 const previewParams = new URLSearchParams(location.search);
-const mockConnections = ['台式电脑', 'MacBook Pro', '测试服务器'].map((name, i) => ({ id: `preview-${i}`, name, protocol: previewParams.has('rdp') ? 'rdp' : 'vnc', targetOs: 'windows', host: '127.0.0.1', port: 5900, credentialId: previewParams.has('temporary-login') ? '' : 'saved', settings: { clipboard: 'text', fileClipboard: filePreview } }));
+const mockConnections = ['台式电脑', 'MacBook Pro', '测试服务器'].map((name, i) => ({ id: `preview-${i}`, name, protocol: previewParams.has('rdp') ? 'rdp' : 'vnc', targetOs: 'windows', host: '127.0.0.1', port: 5900, credentialId: previewParams.has('temporary-login') ? '' : 'saved', settings: { clipboard: 'text', fileClipboard: filePreview, fileTransfer: previewParams.has("transfer-enabled"), rdpDualScreen: previewParams.has("dual") } }));
 const deletedSessions: string[] = [];
 (window as any).__deletedSessions = deletedSessions;
 const createdSessions: any[] = [];
@@ -26,13 +28,83 @@ const createdSessions: any[] = [];
 const interruptedSessions = new Set<string>();
 (window as any).__interruptSession = (id: string) => interruptedSessions.add(id);
 let sessionCounter = 0;
+const transferCalls: string[] = [];
+(window as any).__transferCalls = transferCalls;
+let transferOffsets: number[] = [];
+let interruptTransfer = true;
+const transferMock = previewParams.has("resumable");
+const stationItems = new Map<string, {id:string; name:string; size:number; token:string; offset:number; expires:string}>();
+let stationSerial = 0;
+let stationSettings = { fileMiB: 2048, totalMiB: 4096, maxFiles: 64, keepHours: 24 };
+const clipboardUploadSizes = new Map<string, number>();
+
 const nativeFetch = window.fetch.bind(window);
 window.fetch = async (input, init) => {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
   if (workspacePreview && url.includes('/api/v1/')) {
     const path = new URL(url, location.origin).pathname.split('/api/v1/')[1];
     let data: any = { items: [] };
-    if (path === 'me') data = { uid: 'preview', name: '界面验收' };
+    if (filePreview && path === "file-station" && init?.method === "POST") {
+      const [file] = JSON.parse(String(init.body)).files;
+      const id = (++stationSerial).toString(16).padStart(32, "0");
+      data = { ...file, id, offset: 0, token: file.size ? "" : "d".repeat(64) + "/" + id, expires: new Date(Date.now()+stationSettings.keepHours*3600000).toISOString() };
+      stationItems.set(id, data);
+      fileTrace.push("station:" + file.name);
+    } else if (filePreview && path === "file-station") {
+      data = {items: Array.from(stationItems.values()).filter(item => item.token), settings: stationSettings};
+    } else if (filePreview && path === "file-station/settings" && init?.method === "PUT") {
+      stationSettings = JSON.parse(String(init.body));
+      data = stationSettings;
+    } else if (filePreview && path.startsWith("file-station/")) {
+      const id = path.split("/")[1];
+      if (init?.method === "DELETE") stationItems.delete(id);
+      else {
+        data = stationItems.get(id);
+        data.offset += (init!.body as Blob).size;
+        if (data.offset === data.size) data.token = "d".repeat(64) + "/" + id;
+      }
+    } else if (transferMock && path.startsWith("file-transfers/")) {
+      const segments = path.split("/");
+      if (segments[2] === "downloads") data = [];
+      else if (segments.length === 3) {
+        const manifest = JSON.parse(String(init?.body));
+        if (!transferOffsets.length) transferOffsets = manifest.entries.map(() => 0);
+        transferCalls.push("manifest:" + manifest.entries.map((entry: { path: string }) => entry.path).join(","));
+        data = { id: "transfer-id", offsets: transferOffsets };
+      } else if (path.endsWith("/publish")) {
+        transferCalls.push("published");
+        data = { published: true };
+      } else {
+        const index = Number(segments.at(-1));
+        const offset = Number(new URL(url, location.origin).searchParams.get("offset"));
+        transferCalls.push("chunk:" + offset);
+        transferOffsets[index] = offset + (init?.body as Blob).size;
+        if (interruptTransfer) {
+          interruptTransfer = false;
+          throw new TypeError("Simulated response lost after commit");
+        }
+        data = { offset: transferOffsets[index] };
+      }
+    }
+    else if (filePreview && path.endsWith('/clipboard-files') && init?.method === 'POST') {
+      const files = (JSON.parse(String(init.body)) as { files: File[] }).files;
+      const size = files.reduce((total, file) => total + file.size, 0);
+      clipboardUploadSizes.set(path.split('/')[1], size);
+      fileTrace.push('upload:' + files.map(file => file.name).join(','));
+      data = { id: 'b'.repeat(32), offset: 0 };
+      if (!size) data.token = path.split('/')[1] + '/' + data.id;
+    }
+    else if (filePreview && path.includes('/clipboard-files/') && init?.method === 'PUT') {
+      (window as any).__clipboardUploadsStarted = ((window as any).__clipboardUploadsStarted ?? 0) + 1;
+      const delay = Number(previewParams.get('clipboard-upload-delay'));
+      if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+      (window as any).__clipboardUploadsFinished = ((window as any).__clipboardUploadsFinished ?? 0) + 1;
+      const segments = path.split('/');
+      const offset = Number(new URL(url, location.origin).searchParams.get('offset')) + (init.body as Blob).size;
+      data = { id: segments[3], offset };
+      if (offset === clipboardUploadSizes.get(segments[1])) data.token = segments[1] + '/' + segments[3];
+    }
+    else if (path === 'me') data = { uid: 'preview', name: '界面验收' };
     else if (path === 'connections') data = { items: mockConnections };
     else if (path.startsWith('connections/') && path.split('/').length === 2) {
       const connection = mockConnections.find(item => item.id === path.split('/')[1]);
@@ -43,7 +115,7 @@ window.fetch = async (input, init) => {
     else if (path === 'sessions' && init?.method === 'POST') { createdSessions.push(JSON.parse(String(init.body))); data = { id: filePreview ? String(++sessionCounter).padStart(64, "0") : `design-preview-${++sessionCounter}` }; }
     else if (path.endsWith('/certificate')) data = { status: 'trusted', check: 'preview-check', expiresAt: new Date(Date.now()+60000).toISOString() };
     else if (path === 'ephemeral-credentials') data = { ref: 'preview-credentials' };
-    else if (path.endsWith('/ticket')) data = { ticket: 'preview', webSocketPath: `ws://${location.host}/session-preview-tunnel` };
+    else if (path.endsWith('/ticket')) data = { ticket: 'preview', webSocketPath: `ws://${location.host}/session-preview-tunnel`, resumableFileTransfer: transferMock };
     else if (init?.method === 'DELETE') deletedSessions.push(path.split('/')[1]);
     else if (path.startsWith('sessions/')) data = previewParams.has('failed')
       ? { state: 'FAILED', endReason: 'CONNECT_TIMEOUT' }
@@ -89,6 +161,10 @@ const NativeSocket = window.WebSocket;
   readyState = 0; protocol = 'guacamole'; onopen: any; onmessage: any; onclose: any; onerror: any;
   constructor(url: string, protocols: string[]) {
     if (!url.includes('/session-preview-tunnel')) return new NativeSocket(url, protocols);
+    (window as any).__offerDownload = (name: string, data: string, size = data.length) => {
+      this.download = { data };
+      this.push(encode('file', 95, 'application/octet-stream;size=' + size, name));
+    };
     if (textPreview) {
       (window as any).__beginRemoteText = () => this.push(encode('clipboard', 92, 'text/plain'));
       (window as any).__finishRemoteText = (value: string) => {
@@ -97,10 +173,13 @@ const NativeSocket = window.WebSocket;
       };
     }
     setTimeout(() => { this.readyState = 1; this.onopen?.(new Event('open'));
-      const display = previewParams.has('ignore-resize') ? createdSessions.at(-1)?.display : undefined;
+      const display = previewParams.has("dual") ? { width: 3840, height: 1080 }
+        : previewParams.has('ignore-resize') ? createdSessions.at(-1)?.display : undefined;
       this.push(encode('', 'preview') + (previewParams.has('failed') ? '' : renderFrame(display?.width ?? innerWidth, display?.height ?? innerHeight)));
     }, 30);
   }
+  upload?: { index: string; file: (typeof uploadedFiles)[number] };
+  download?: { data: string };
   textId?: string;
   heldTextIds: string[] = [];
   fileStream?: string;
@@ -122,7 +201,26 @@ const NativeSocket = window.WebSocket;
         displayRequests.push({ width, height, time: Date.now() });
         if (previewParams.has('ignore-resize') || previewParams.has('failed')) return;
         setTimeout(() => this.push(renderFrame(width, height)), Number(previewParams.get('resize-delay')) || 20);
-      } else if (textPreview && op === 'key' && args[1] === '1' && ['99', '120', '118'].includes(args[0])) {
+      } else if (op === 'file') {
+        const [index, size, name] = args;
+        const file = { name, size, data: '' };
+        this.upload = { index, file };
+        setTimeout(() => this.push(encode('ack', index, 'OK', 0)), 25);
+      } else if (op === 'blob' && this.upload?.index === args[0]) {
+        this.upload.file.data += atob(args[1]);
+        setTimeout(() => this.push(encode('ack', args[0], 'OK', 0)), 140);
+      } else if (op === 'end' && this.upload?.index === args[0]) {
+        uploadedFiles.push(this.upload.file);
+        this.upload = undefined;
+      } else if (op === 'ack' && args[0] === '95' && this.download) {
+        const { data } = this.download;
+        this.download.data = '';
+        if (!data || args[2] !== '0') this.download = undefined;
+        setTimeout(() => {
+          if (args[2] !== '0') return;
+          this.push(data ? encode('blob', 95, btoa(data)) : encode('end', 95));
+        }, 80);
+      } else if (textPreview && op === 'key'  && args[1] === '1' && ['99', '120', '118'].includes(args[0])) {
         textTrace.push(args[0] === '118' ? 'paste' : 'copy');
       } else if (textPreview && op === 'clipboard' && args[1].startsWith('text/plain;fnos-id=')) {
         this.textId = args[1].split('=')[1];
@@ -148,7 +246,7 @@ const NativeSocket = window.WebSocket;
         this.fileStream = undefined;
         if (/^[0-9a-f]{64}\/[0-9a-f]{32}$/.test(cap)) {
           fileTrace.push('install');
-          setTimeout(() => { this.installed = true; this.clipboardEvent('installed:' + cap); }, 100);
+          setTimeout(() => { this.installed = true; this.clipboardEvent('installed:' + cap); }, Number(previewParams.get('clipboard-install-delay')) || 100);
         }
       } else if (op === 'mouse') {
         mouseRequests.push(args);

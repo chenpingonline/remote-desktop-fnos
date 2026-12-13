@@ -33,6 +33,13 @@ export interface Connection {
     security: string;
     clipboard: string;
     fileClipboard?: boolean;
+    fileTransfer?: boolean;
+    rdpDualScreen?: boolean;
+    rdpColorDepth?: string;
+    rdpGraphics?: string;
+    frameRateLimit?: number;
+    vncCompression?: number | null;
+    vncQuality?: number | null;
     vncClipboardEncoding?: string;
     rdpLegacyTextEncoding?: string;
     rdpTls10Compat?: boolean;

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, reactive, computed, watch, onBeforeUnmount, onMounted, nextTick } from "vue";
-import { X, Plus, Maximize, Minimize, ArrowLeft, RotateCw, Unplug } from "lucide-vue-next";
+import { X, Plus, Maximize, Minimize, ArrowLeft, RotateCw, Unplug, Pin } from "lucide-vue-next";
 import Desktop from "../Desktop.vue";
 import CertificateDialog from "./CertificateDialog.vue";
 import BaseModal from "./BaseModal.vue";
@@ -16,7 +16,7 @@ import {
   loadDisplayScale,
   loadResolutionMode,
 } from "../display";
-import { saveClipboardSettings, type ClipboardChanges, rawConnection, refreshWorkspace, takePendingLogin, state } from "../stores/app";
+import { saveSessionSettings, type SessionSettingChanges, rawConnection, refreshWorkspace, takePendingLogin, state } from "../stores/app";
 import { closeRemote, ui, toast, requestConfirm } from "../stores/ui";
 import type { CertificateInspection } from "../certificates";
 import "../assets/native-desktop.css";
@@ -28,7 +28,7 @@ defineProps<{ footerVisible?: boolean }>();
 type ConnectOptions = {
   resolutionMode?: string;
   replaceSessionId?: string;
-  clipboardChanges?: ClipboardChanges;
+  settingChanges?: SessionSettingChanges;
 };
 type Flow = ProgressState & ConnectOptions & { inspection?: CertificateInspection };
 const sessions = ref<
@@ -41,6 +41,13 @@ const sessions = ref<
     clipboard: boolean;
     vncClipboardEncoding?: string;
     fileClipboard: boolean;
+    fileTransfer: boolean;
+    rdpDualScreen: boolean;
+    rdpColorDepth?: string;
+    rdpGraphics?: string;
+    frameRateLimit?: number;
+    vncCompression?: number | null;
+    vncQuality?: number | null;
     renderMode: RenderMode;
     resolutionMode: string;
     wallpaper: boolean;
@@ -55,6 +62,60 @@ const active = ref(""),
   error = ref(""),
   host = ref<HTMLElement>();
 const workspace = ref<HTMLElement>();
+const header = ref<HTMLElement>();
+const headerHeight = ref(0);
+const toolbarKey = "remote-desktop.toolbar-pinned";
+const pinned = ref(true);
+try { pinned.value = localStorage.getItem(toolbarKey) !== "false"; } catch { /* Storage can be disabled. */ }
+const revealed = ref(false);
+const toolbarVisible = computed(() => pinned.value || revealed.value);
+let hideTimer: ReturnType<typeof setTimeout> | undefined;
+let headerObserver: ResizeObserver | undefined;
+
+function cancelHide() { clearTimeout(hideTimer); }
+function hideToolbar() {
+  cancelHide();
+  if (pinned.value || !revealed.value) return;
+  revealed.value = false;
+  if (header.value?.contains(document.activeElement)) {
+    document.getElementById("remote-panel-" + active.value)?.querySelector<HTMLElement>(".remote-canvas")?.focus({ preventScroll: true });
+  }
+}
+function scheduleHide(delay = 450) {
+  cancelHide();
+  if (pinned.value || !revealed.value) return;
+  hideTimer = setTimeout(() => {
+    if (window.matchMedia("(hover: hover)").matches && header.value?.matches(":hover")) return;
+    if (header.value?.querySelector(":focus-visible, [role=combobox][aria-expanded=true]")) return;
+    hideToolbar();
+  }, delay);
+}
+function revealToolbar(keyboard = false) {
+  cancelHide();
+  revealed.value = true;
+  if (keyboard) {
+    nextTick(() => {
+      const tab = header.value?.querySelector<HTMLElement>('[role=tab][aria-selected=true]:enabled');
+      (tab || header.value?.querySelector<HTMLElement>(".remote-pin"))?.focus({ preventScroll: true });
+    });
+  } else {
+    scheduleHide(3200);
+  }
+}
+function togglePinned(event: MouseEvent) {
+  cancelHide();
+  pinned.value = !pinned.value;
+  revealed.value = !pinned.value;
+  try { localStorage.setItem(toolbarKey, String(pinned.value)); } catch { /* Keep this workspace usable. */ }
+  if (!pinned.value) {
+    if (event.detail === 0) hideToolbar();
+    else scheduleHide();
+  }
+}
+watch(() => ui.remote.open, () => {
+  cancelHide();
+  revealed.value = false;
+});
 const isFullscreen = ref(false);
 const ending = ref(false);
 const sessionWallpapers = new Map<string, boolean>();
@@ -74,6 +135,10 @@ async function toggleFullscreen() {
 }
 onMounted(() => {
   document.addEventListener("fullscreenchange", syncFullscreen);
+  headerObserver = new ResizeObserver(() => {
+    if (header.value?.offsetHeight) headerHeight.value = header.value.offsetHeight;
+  });
+  if (header.value) headerObserver.observe(header.value);
 });
 const activeSession = computed(
   () => sessions.value.find((s) => s.id === active.value) || sessions.value[0] || null,
@@ -147,7 +212,7 @@ async function start(
     display:
       performanceDisplay(
         host.value?.clientWidth || innerWidth,
-        host.value?.clientHeight || innerHeight - 44,
+        host.value?.clientHeight || innerHeight - (pinned.value ? header.value?.offsetHeight || 44 : 0),
         loadDisplayScale(c.protocol),
         resolutionMode,
         renderMode,
@@ -168,6 +233,13 @@ async function start(
     connectionId: c.id,
     protocol: c.protocol,
     targetOs: c.targetOs,
+    rdpColorDepth: c.settings.rdpColorDepth,
+    rdpGraphics: c.settings.rdpGraphics,
+    frameRateLimit: c.settings.frameRateLimit,
+    vncCompression: c.settings.vncCompression,
+    rdpDualScreen: c.protocol === "rdp" && !!c.settings.rdpDualScreen,
+    vncQuality: c.settings.vncQuality,
+    fileTransfer: c.protocol === "rdp" && !!c.settings.fileTransfer,
     fileClipboard: c.protocol === "rdp" && !!c.settings.fileClipboard,
     vncClipboardEncoding: c.settings.vncClipboardEncoding,
     clipboard: c.settings.clipboard === "text",
@@ -248,7 +320,7 @@ async function prepareConnection(c: any, flow: Flow) {
 }
 async function connect(
   connectionId = ui.remote.connection?.id,
-  { resolutionMode, replaceSessionId, clipboardChanges }: ConnectOptions = {},
+  { resolutionMode, replaceSessionId, settingChanges }: ConnectOptions = {},
 ) {
   if (busy.value || !connectionId) return;
   const existing = localSessionFor(sessions.value, connectionId);
@@ -263,7 +335,7 @@ async function connect(
     connection: c,
     resolutionMode,
     replaceSessionId,
-    clipboardChanges,
+    settingChanges,
     step: c.protocol === "rdp" ? 0 : 1,
     mode: "running",
     error: "",
@@ -276,10 +348,10 @@ async function connect(
   busy.value = true;
   error.value = "";
   try {
-    if (clipboardChanges) {
-      await saveClipboardSettings(connectionId, clipboardChanges);
+    if (settingChanges) {
+      await saveSessionSettings(connectionId, settingChanges);
       if (!valid(flow)) return;
-      flow.clipboardChanges = undefined;
+      flow.settingChanges = undefined;
       flow.connection = rawConnection(connectionId);
     }
     if (replaceSessionId) {
@@ -433,7 +505,7 @@ async function retry() {
     await connect(flow.connection.id, {
       resolutionMode: flow.resolutionMode,
       replaceSessionId: session?.id ?? flow.replaceSessionId,
-      clipboardChanges: flow.clipboardChanges,
+      settingChanges: flow.settingChanges,
     });
   } catch (e) { fail(e); }
 }
@@ -468,11 +540,11 @@ function tabKey(event: KeyboardEvent, index: number) {
   active.value = sessions.value[next]!.id;
   nextTick(() => document.getElementById(`remote-tab-${active.value}`)?.focus());
 }
-async function reconnect(connectionId: string, id: string, wallpaper?: boolean, clipboardChanges?: ClipboardChanges, resolutionMode?: string) {
+async function reconnect(connectionId: string, id: string, wallpaper?: boolean, settingChanges?: SessionSettingChanges, resolutionMode?: string) {
   if (busy.value || ending.value || pendingFlow.value) return;
   if (wallpaper !== undefined) sessionWallpapers.set(connectionId, wallpaper);
   try {
-    await connect(connectionId, { replaceSessionId: id, resolutionMode, clipboardChanges });
+    await connect(connectionId, { replaceSessionId: id, resolutionMode, settingChanges });
   } catch (e) { fail(e); }
 }
 async function openRequestedConnection() {
@@ -523,6 +595,8 @@ watch(() => ui.remote.nonce, () => {
 });
 onBeforeUnmount(() => {
   document.removeEventListener("fullscreenchange", syncFullscreen);
+  headerObserver?.disconnect();
+  cancelHide();
   alive = false;
   ui.remote.sessions = [];
   clearPending();
@@ -564,7 +638,15 @@ onBeforeUnmount(() => {
       class="relay-remote fixed inset-0 z-[100] flex flex-col bg-canvas"
       aria-label="远程会话工作区"
     >
-      <header class="remote-session-header remote-compact native-desktop">
+      <button v-if="!toolbarVisible" type="button" class="remote-toolbar-handle"
+        aria-label="展开会话工具栏" aria-controls="remote-session-header" title="展开会话工具栏"
+        @pointerenter="$event.pointerType !== 'touch' && !$event.buttons && revealToolbar()"
+        @click="revealToolbar($event.detail === 0)" />
+      <header id="remote-session-header" ref="header" class="remote-session-header remote-compact native-desktop"
+        :class="{ 'is-floating': !pinned, 'is-hidden': !toolbarVisible }" :inert="!toolbarVisible"
+        @pointerenter="cancelHide" @pointerleave="scheduleHide($event.pointerType === 'touch' ? 3200 : 450)"
+        @focusout="scheduleHide()"
+        @keydown.esc="!pinned && hideToolbar()">
         <div class="remote-tab-group">
           <nav class="remote-session-tabs" role="tablist" aria-label="桌面会话">
             <div v-for="(s, index) in sessions" :key="s.id" class="remote-session-tab" :class="{ 'is-active': active === s.id }">
@@ -580,6 +662,11 @@ onBeforeUnmount(() => {
           <button class="remote-header-button remote-new-session" aria-label="新建连接" title="返回管理选择其他电脑，现有会话保持连接" @click="returnManage"><Plus :size="16" aria-hidden="true"/></button>
           <span v-if="busy" class="remote-connecting" role="status">正在连接…</span>
           <span v-else-if="!sessions.length" class="remote-connecting">{{ error || '等待连接' }}</span>
+          <button type="button" class="remote-header-button remote-pin" aria-label="固定工具栏"
+            :aria-pressed="pinned" :title="pinned ? '取消固定，自动收起工具栏' : '固定工具栏，桌面显示在下方'"
+            @click="togglePinned">
+            <Pin :size="16" :fill="pinned ? 'currentColor' : 'none'" aria-hidden="true" />
+          </button>
         </div>
         <div class="remote-header-actions">
           <div id="remote-session-toolbar" />
@@ -597,7 +684,9 @@ onBeforeUnmount(() => {
             :disabled="!active || ending || !!pendingFlow" @click="closeSession(active)"><Unplug :size="16" aria-hidden="true"/></button>
         </div>
       </header>
-      <div ref="host" class="native-desktop relative min-h-0 min-w-0 flex-1 overflow-hidden">
+      <div ref="host" class="native-desktop relative min-h-0 min-w-0 flex-1 overflow-hidden"
+        :style="{ '--remote-header-inset': (pinned ? 0 : headerHeight) + 'px' }"
+        @pointerdown.capture="hideToolbar">
         <Desktop
           v-for="s in sessions"
           v-show="active === s.id"
@@ -615,6 +704,13 @@ onBeforeUnmount(() => {
           :clipboard="s.clipboard"
           :vnc-clipboard-encoding="s.vncClipboardEncoding"
           :file-clipboard="s.fileClipboard"
+          :file-transfer="s.fileTransfer"
+          :rdp-dual-screen="s.rdpDualScreen"
+          :rdp-color-depth="s.rdpColorDepth"
+          :rdp-graphics="s.rdpGraphics"
+          :frame-rate-limit="s.frameRateLimit"
+          :vnc-compression="s.vncCompression"
+          :vnc-quality="s.vncQuality"
           :render-mode="s.renderMode"
           :initial-resolution-mode="s.resolutionMode"
           :wallpaper="s.wallpaper"
@@ -709,6 +805,60 @@ onBeforeUnmount(() => {
   </Teleport>
 </template>
 <style scoped>
+.remote-session-header .remote-pin {
+  margin-left: auto;
+}
+.remote-session-header .remote-pin[aria-pressed="true"] {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-2);
+}
+.remote-pin[aria-pressed="false"] svg { transform: rotate(35deg); }
+/* Only pinning changes the flex layout. Hovering moves the overlay alone. */
+.remote-session-header.is-floating {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 50;
+  box-shadow: var(--shadow-soft);
+  transition: transform 160ms ease-out;
+}
+.remote-session-header.is-hidden {
+  transform: translateY(-100%);
+  pointer-events: none;
+  box-shadow: none;
+}
+.remote-toolbar-handle {
+  position: absolute;
+  z-index: 50;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  display: grid;
+  justify-items: center;
+  width: 112px;
+  height: 12px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+}
+.remote-toolbar-handle::before {
+  content: "";
+  width: 64px;
+  height: 5px;
+  margin-top: 1px;
+  border-radius: 6px;
+  background: rgb(255 255 255 / 72%);
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 22%), 0 1px 4px #0004;
+}
+.remote-toolbar-handle:focus-visible { outline: 2px solid var(--accent-strong); outline-offset: -2px; }
+@media (pointer: coarse) {
+  .remote-toolbar-handle { height: 24px; }
+  .remote-toolbar-handle::before { margin-top: 4px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .remote-session-header.is-floating { transition: none; }
+}
 .remote-session-header.remote-compact .remote-header-button.remote-reconnect {
   width: auto;
   padding-inline: 8px;

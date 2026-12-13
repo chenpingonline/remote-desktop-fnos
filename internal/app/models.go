@@ -18,9 +18,16 @@ type User struct {
 	CSRF   string `json:"csrfToken"`
 }
 type Settings struct {
+	FrameRateLimit        int    `json:"frameRateLimit,omitempty"`
+	RDPColorDepth         string `json:"rdpColorDepth,omitempty"`
+	RDPGraphics           string `json:"rdpGraphics,omitempty"`
+	VNCCompression        *int   `json:"vncCompression,omitempty"`
+	RDPDualScreen         bool   `json:"rdpDualScreen,omitempty"`
+	VNCQuality            *int   `json:"vncQuality,omitempty"`
 	RDPTLS10Compat        bool   `json:"rdpTls10Compat,omitempty"`
 	RDPLegacyTextEncoding string `json:"rdpLegacyTextEncoding,omitempty"`
 	VNCClipboardEncoding  string `json:"vncClipboardEncoding,omitempty"`
+	FileTransfer          bool   `json:"fileTransfer,omitempty"`
 	FileClipboard         *bool  `json:"fileClipboard,omitempty"`
 	Wallpaper             *bool  `json:"wallpaper,omitempty"`
 	Icon                  string `json:"icon,omitempty"`
@@ -77,32 +84,38 @@ type sessionRequest struct {
 	Ref              string  `json:"ephemeralCredentialRef"`
 }
 type Session struct {
-	remoteLogin            *remoteLogin
-	copyExchange           *copyExchange
-	Wallpaper              *bool              `json:"wallpaper,omitempty"`
-	RenderMode             string             `json:"renderMode,omitempty"`
-	LegacyRDPConfirmed     bool               `json:"-"`
-	CertificateFingerprint string             `json:"-"`
-	Origin                 string             `json:"-"`
-	ID                     string             `json:"id"`
-	ConnectionID           string             `json:"connectionId"`
-	State                  string             `json:"state"`
-	CreatedAt              time.Time          `json:"createdAt"`
-	ExpiresAt              time.Time          `json:"expiresAt"`
-	EndedAt                *time.Time         `json:"endedAt,omitempty"`
-	Reason                 string             `json:"endReason,omitempty"`
-	Owner                  string             `json:"-"`
-	Config                 Connection         `json:"-"`
-	Login                  Credential         `json:"-"`
-	Display                Display            `json:"-"`
-	Timezone               string             `json:"-"`
-	Ticket                 [32]byte           `json:"-"`
-	TicketExpiry           time.Time          `json:"-"`
-	WS                     *websocket.Conn    `json:"-"`
-	Upstream               net.Conn           `json:"-"`
-	Cancel                 context.CancelFunc `json:"-"`
-	Timer                  *time.Timer        `json:"-"`
-	LastInput              time.Time          `json:"-"`
+	clipboardPath            string
+	clipboardUpload          *clipboardUpload
+	clipboardUploadToken     string
+	transferPath             string
+	transferPublishedBytes   int64
+	transferPublishedEntries int
+	remoteLogin              *remoteLogin
+	copyExchange             *copyExchange
+	Wallpaper                *bool              `json:"wallpaper,omitempty"`
+	RenderMode               string             `json:"renderMode,omitempty"`
+	LegacyRDPConfirmed       bool               `json:"-"`
+	CertificateFingerprint   string             `json:"-"`
+	Origin                   string             `json:"-"`
+	ID                       string             `json:"id"`
+	ConnectionID             string             `json:"connectionId"`
+	State                    string             `json:"state"`
+	CreatedAt                time.Time          `json:"createdAt"`
+	ExpiresAt                time.Time          `json:"expiresAt"`
+	EndedAt                  *time.Time         `json:"endedAt,omitempty"`
+	Reason                   string             `json:"endReason,omitempty"`
+	Owner                    string             `json:"-"`
+	Config                   Connection         `json:"-"`
+	Login                    Credential         `json:"-"`
+	Display                  Display            `json:"-"`
+	Timezone                 string             `json:"-"`
+	Ticket                   [32]byte           `json:"-"`
+	TicketExpiry             time.Time          `json:"-"`
+	WS                       *websocket.Conn    `json:"-"`
+	Upstream                 net.Conn           `json:"-"`
+	Cancel                   context.CancelFunc `json:"-"`
+	Timer                    *time.Timer        `json:"-"`
+	LastInput                time.Time          `json:"-"`
 }
 type ephemeral struct {
 	Owner, ConnectionID string
