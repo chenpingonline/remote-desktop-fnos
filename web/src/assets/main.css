@@ -826,6 +826,17 @@ html[data-theme='dark'] .el-pagination .el-pager li.is-active {
   font-size: calc(12px * var(--ui-font-scale, 1));
 }
 
+.el-checkbox.remember-login {
+  pointer-events: none;
+  gap: 8px;
+}
+
+.remember-login .el-checkbox__input,
+.remember-login .el-checkbox__label {
+  pointer-events: auto;
+  padding-left: 0;
+}
+
 .el-radio-button__inner {
   border-color: var(--border);
   background: var(--surface);

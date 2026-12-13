@@ -3,7 +3,10 @@ version=0.7.12
 display_name=远程桌面
 desc=通过浏览器连接 Windows 远程桌面（RDP）和 VNC 桌面，VNC 支持密码和无密码连接。<br>• <strong>多桌面切换</strong>　在不同标签页中操作多台电脑，支持缩放和全屏。<br>• <strong>连接与凭据管理</strong>　分组、收藏和搜索常用连接，加密保存登录凭据。<br>• <strong>剪贴板共享</strong>　在本机与远程桌面之间复制粘贴文本。启用 RDP 文件剪贴板后，可将浏览器能读取的本机文件粘贴到远端当前位置，也可在 Windows RDP 会话之间复制文件。<br>• <strong>局域网唤醒</strong>　向支持网络唤醒的电脑发送唤醒指令，开机后即可连接。<br><a href="https://club.fnnas.com/forum.php?mod=viewthread&tid=78336" target="_blank" rel="noopener noreferrer">问题反馈</a>
 changelog="""文件中转站新增独立设置，可按账号调整单文件上限、总容量、文件数量和保留时间。
-新设置只对之后上传的文件生效，已有文件的到期时间保持不变。"""
+新设置只对之后上传的文件生效，已有文件的到期时间保持不变。
+手机和平板上，单指按住约 0.3 秒再移动即可拖动滑块或窗口，双指轻点可打开右键菜单。
+勾选「记住凭据」后，登录成功才会保存凭据。登录失败、超时或取消连接时不会新增凭据。
+管理员可分别取消每人和全局会话上限、空闲超时及最长会话时长限制。新安装默认每人最多 8 个会话，全局最多 16 个。"""
 platform=x86
 source=thirdparty
 maintainer=chenping

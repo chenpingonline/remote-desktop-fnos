@@ -4,13 +4,15 @@ import ssl,socket,threading,time,base64,json,pathlib,http.server
 # Test controls pause actual protocol milestones, without driving UI timers.
 handshake_gate=threading.Event();handshake_gate.set()
 frame_gate=threading.Event();frame_gate.set()
+reject_login=threading.Event()
 class Control(http.server.BaseHTTPRequestHandler):
  def do_POST(self):
   if self.path=='/hold-handshake':handshake_gate.clear()
   elif self.path=='/hold-frame':frame_gate.clear()
   elif self.path=='/release-handshake':handshake_gate.set()
   elif self.path=='/release-frame':frame_gate.set()
-  elif self.path=='/reset':handshake_gate.set();frame_gate.set()
+  elif self.path=='/reject-login':reject_login.set()
+  elif self.path=='/reset':handshake_gate.set();frame_gate.set();reject_login.clear()
   else:self.send_error(404);return
   self.send_response(200);self.end_headers();self.wfile.write(b'{}')
  def log_message(self,*args):pass
@@ -63,6 +65,9 @@ def client(c):
   if not handshake_gate.wait(30):return
   send('ready','simulated-only')
   if not frame_gate.wait(30):return
+  if reject_login.is_set():
+   send('error','Authentication failure (invalid credentials?)','769')
+   return
   send('size','0','800','600');send('rect','0','0','0','800','600');send('cfill','14','0','40','60','90','255');send('sync',str(int(time.time()*1000)))
   clipboard=b'';held=set()
   while True:

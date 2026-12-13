@@ -68,11 +68,11 @@ for (const protocol of ['rdp', 'vnc']) {
       const origin = { x: x + 100, y: y + 100 };
       const cdp = await context.newCDPSession(page);
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [origin] });
-      await page.waitForTimeout(550);
-      expect(await mouseRequests(page)).toEqual([]);
-      for (const offset of [30, 60]) {
+      await expect.poll(async () => (await mouseRequests(page)).map(([, , buttons]) => buttons))
+        .toEqual(['0', '1']);
+      for (const offset of [5, 60]) {
         await cdp.send('Input.dispatchTouchEvent', {
-          type: 'touchMove', touchPoints: [{ x: origin.x + offset, y: origin.y + offset }],
+          type: 'touchMove', touchPoints: [{ x: origin.x + offset, y: origin.y }],
         });
       }
       await cdp.send('Input.dispatchTouchEvent', { type: endEvent, touchPoints: [] });
@@ -85,17 +85,49 @@ for (const protocol of ['rdp', 'vnc']) {
     });
   }
 
-  test(`${protocol.toUpperCase()} a stationary long press right-clicks only on release`, async ({ page, context }) => {
+  test(`${protocol.toUpperCase()} a stationary long press releases the left button without a menu`, async ({ page, context }) => {
     await openDesktop(page, protocol);
     const { x, y } = (await page.locator('.remote-surface > div').boundingBox())!;
     const origin = { x: x + 100, y: y + 100 };
     const cdp = await context.newCDPSession(page);
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [origin] });
     await page.waitForTimeout(550);
+    expect((await mouseRequests(page)).map(([, , buttons]) => buttons)).toEqual(['0', '1']);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await expect.poll(async () => (await mouseRequests(page)).map(([, , buttons]) => buttons))
+      .toEqual(['0', '1', '0']);
+  });
+
+  test(`${protocol.toUpperCase()} two-finger tap right-clicks at the first finger`, async ({ page, context }) => {
+    await openDesktop(page, protocol);
+    const { x, y } = (await page.locator('.remote-surface > div').boundingBox())!;
+    const first = { x: x + 100, y: y + 100, id: 1 };
+    const second = { x: x + 160, y: y + 100, id: 2 };
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [first] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [first, second] });
     expect(await mouseRequests(page)).toEqual([]);
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await expect.poll(async () => (await mouseRequests(page)).map(([, , buttons]) => buttons))
       .toEqual(['0', '4', '0']);
+    await page.touchscreen.tap(first.x, first.y);
+    const packets = await mouseRequests(page);
+    expect(packets[1].slice(0, 2)).toEqual(packets[4].slice(0, 2));
+  });
+
+  test(`${protocol.toUpperCase()} two-finger movement cancels both the hold and the right click`, async ({ page, context }) => {
+    await openDesktop(page, protocol);
+    const { x, y } = (await page.locator('.remote-surface > div').boundingBox())!;
+    const first = { x: x + 100, y: y + 100, id: 1 };
+    const second = { x: x + 160, y: y + 100, id: 2 };
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [first, second] });
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchMove', touchPoints: [first, { ...second, x: second.x + 50 }],
+    });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await page.waitForTimeout(400);
+    expect(await mouseRequests(page)).toEqual([]);
   });
 
   for (const { scenario, offset, delay, snap } of [

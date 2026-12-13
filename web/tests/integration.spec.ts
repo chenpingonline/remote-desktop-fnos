@@ -891,13 +891,65 @@ test("home opens connections, old overview preferences migrate, and navigation h
   });
 });
 
+test("new connection remembers credentials only after a successful login", async ({ page }) => {
+  await page.goto("#/connections");
+  await page.getByLabel("开发访问令牌").fill(fs.readFileSync(tokenPath!, "utf8"));
+  await page.getByRole("button", { name: "登录", exact: true }).click();
+  await expect(page.getByPlaceholder("搜索名称、地址或标签")).toBeVisible();
+  const base = "/app/remote-desktop/api/v1", origin = new URL(page.url()).origin;
+  const control = "http://127.0.0.1:3392";
+  const me = await (await page.request.get(base + "/me", { headers: { "X-Remote-Desktop-Origin": origin } })).json();
+  const headers = { Origin: origin, "X-CSRF-Token": me.csrfToken };
+  const credentials = async () => (await (await page.request.get(base + "/credentials")).json()).items;
+  const originalCount = (await credentials()).length;
+  const name = "新建连接登录验收";
+  const card = page.locator(".connection-card").filter({ hasText: name });
+  await page.getByRole("button", { name: "新建连接", exact: true }).first().click();
+  const dialog = page.getByRole("dialog", { name: "新建连接" });
+  await dialog.getByLabel("连接名称", { exact: true }).fill(name);
+  await dialog.getByLabel("主机地址", { exact: true }).fill("127.0.0.1");
+  await dialog.getByRole("button", { name: /VNC 跨平台桌面/ }).click();
+  await dialog.getByRole("button", { name: "新建", exact: true }).click();
+  await dialog.getByLabel("密码", { exact: true }).fill("synthetic-form-password");
+  const remember = dialog.getByRole("checkbox", { name: "登录成功后记住凭据" });
+  const box = dialog.locator(".remember-login .el-checkbox__inner");
+  await box.click();
+  await expect(remember).toBeChecked();
+  const rect = (await box.boundingBox())!;
+  await page.mouse.click(rect.x + rect.width + 4, rect.y + rect.height / 2);
+  await expect(remember).toBeChecked();
+  await remember.press("Space");
+  await expect(remember).not.toBeChecked();
+  await dialog.getByText("登录成功后记住凭据", { exact: true }).click();
+  await expect(remember).toBeChecked();
+  const creation = page.waitForResponse(r => r.url().endsWith(base + "/connections") && r.request().method() === "POST");
+  await dialog.getByRole("button", { name: "创建连接", exact: true }).click();
+  const response = await creation;
+  const connection = await response.json();
+  try {
+    expect(response.request().postData()).not.toContain("synthetic-form-password");
+    expect(connection.credentialId).toBeFalsy();
+    expect((await credentials()).length).toBe(originalCount);
+    await page.request.post(control + "/reject-login");
+    await card.getByRole("button", { name: "连接", exact: true }).click();
+    await page.getByRole("button", { name: "重试连接", exact: true }).click();
+    await expect(page.getByLabel("远程密码", { exact: true })).toHaveValue("");
+    expect((await credentials()).length).toBe(originalCount);
+    expect((await (await page.request.get(base + "/connections/" + connection.id)).json()).credentialId).toBeFalsy();
+  } finally {
+    await page.request.post(control + "/reset");
+    await page.request.delete(base + "/connections/" + connection.id, { headers });
+  }
+});
+
 for (const protocol of ["vnc", "rdp"] as const) {
   test(`${protocol} remote login remembers credentials only when selected and reuses them after reload`, async ({ page }) => {
     await page.goto("#/connections");
     await page.getByLabel("开发访问令牌").fill(fs.readFileSync(tokenPath!, "utf8"));
     await page.getByRole("button", { name: "登录", exact: true }).click();
     await expect(page.getByPlaceholder("搜索名称、地址或标签")).toBeVisible();
-    const base = "/app/remote-desktop/api/v1", origin = "http://127.0.0.1:18080";
+    const base = "/app/remote-desktop/api/v1", origin = new URL(page.url()).origin;
+    const control = "http://127.0.0.1:3392";
     const me = await (await page.request.get(base + "/me", { headers: { "X-Remote-Desktop-Origin": origin } })).json();
     const headers = { Origin: origin, "X-CSRF-Token": me.csrfToken };
     const c = await (await page.request.post(base + "/connections", { headers, data: {
@@ -910,9 +962,10 @@ for (const protocol of ["vnc", "rdp"] as const) {
     const loginDialog = page.getByRole("dialog", { name: "远程登录", exact: true });
     const remember = loginDialog.getByRole("checkbox", { name: "记住凭据，下次自动使用" });
     let savedId = "";
-    async function openLogin() {
-      await card.getByRole("button", { name: "连接", exact: true }).click();
-      if (protocol === "rdp") {
+    async function openLogin(retry = false) {
+      if (retry) await page.getByRole("button", { name: "重试连接", exact: true }).click();
+      else await card.getByRole("button", { name: "连接", exact: true }).click();
+      if (!retry && protocol === "rdp") {
         const trust = page.getByRole("button", { name: "信任此电脑并连接", exact: true });
         // First RDP connection requires explicit trust of the synthetic cert.
         await Promise.race([trust.waitFor(), loginDialog.waitFor()]);
@@ -947,25 +1000,29 @@ for (const protocol of ["vnc", "rdp"] as const) {
       await openLogin();
       await loginDialog.getByText("记住凭据，下次自动使用", { exact: true }).click();
       await expect(remember).toBeChecked();
-      await expect(loginDialog).toContainText("凭据将加密保存在 NAS，并关联当前连接。");
+      await expect(loginDialog).toContainText("登录成功后");
       if (protocol === "vnc") {
-        // A failed atomic save must retain the input and never create a credential.
-        await page.route("**/api/v1/connections/" + c.id, async route => {
-          if (route.request().method() !== "PATCH") return route.continue();
-          await route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: { code: "SAVE_FAILED", message: "连接及凭据未能保存，请刷新后重试" } }) });
-        });
-      await loginDialog.getByRole("button", { name: "连接", exact: true }).click();
-        await expect(loginDialog.getByRole("alert")).toContainText("连接及凭据未能保存");
-        await expect(remember).toBeChecked();
-        expect((await credentials()).length).toBe(originalCount);
-        await page.unroute("**/api/v1/connections/" + c.id);
         await page.setViewportSize({ width: 390, height: 760 });
         await settleVisuals(page);
         await expect(loginDialog.getByText("记住凭据，下次自动使用", { exact: true })).toBeInViewport();
-        await page.screenshot({ path: new URL("../../build/relay-qa/remember-vnc-narrow.png", import.meta.url).pathname });
         await page.setViewportSize({ width: 1280, height: 800 });
       }
+      await page.request.post(control + "/reject-login");
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await loginDialog.getByRole("button", { name: "连接", exact: true }).click();
+        await expect(loginDialog).not.toBeVisible();
+        await expect(page.getByRole("button", { name: "重试连接", exact: true })).toBeVisible();
+        expect((await credentials()).length).toBe(originalCount);
+        expect((await (await page.request.get(base + "/connections/" + c.id)).json()).credentialId).toBeFalsy();
+        await openLogin(true);
+        await loginDialog.getByText("记住凭据，下次自动使用", { exact: true }).click();
+      }
+      await page.request.post(control + "/reset");
+      await page.request.post(control + "/hold-frame");
       await loginDialog.getByRole("button", { name: "连接", exact: true }).click();
+      await expect(page.getByRole("heading", { name: "正在等待远程画面" })).toBeVisible();
+      expect((await credentials()).length).toBe(originalCount);
+      await page.request.post(control + "/release-frame");
       await expect(connectedTab).toBeVisible();
       await expect(loginDialog).not.toBeVisible();
       const saved = await (await page.request.get(base + "/connections/" + c.id)).json();
@@ -983,6 +1040,7 @@ for (const protocol of ["vnc", "rdp"] as const) {
       expect((await credentials()).length).toBe(originalCount + 1);
       await closeDesktop();
     } finally {
+      await page.request.post(control + "/reset");
       await page.request.delete(base + "/connections/" + c.id, { headers });
       if (savedId) await page.request.delete(base + "/credentials/" + savedId, { headers });
     }

@@ -53,10 +53,11 @@ export const historyTotals = computed(() => sessionSummaries.value.reduce((sum, 
 }), {total: 0, active: 0, completed: 0, seconds: 0, endedSeconds: 0, week: 0}));
 
 const rawConnections = new Map<string, any>();
-const nextLogins = new Map<string, { version: number; login: ConnectionLogin }>();
+type PendingLogin = { login: ConnectionLogin; remember: boolean };
+const nextLogins = new Map<string, PendingLogin & { version: number }>();
 export function pendingLogin(id: string, version: number | undefined) {
   const entry = nextLogins.get(id);
-  if (entry && entry.version === version) return { ...entry.login };
+  if (entry && entry.version === version) return { login: { ...entry.login }, remember: entry.remember };
 }
 export function takePendingLogin(id: string, version: number) {
   const login = pendingLogin(id, version);
@@ -443,7 +444,7 @@ export const wolById = (id?: string | null) =>
   state.wol.find((w) => w.id === id) || null;
 export const wolByConnection = (id?: string | null) =>
   state.wol.find((w) => w.connectionId === id) || null;
-export async function saveConnection(p: ConnectionInput, auth?: { login: ConnectionLogin; remember: boolean }): Promise<Connection> {
+export async function saveConnection(p: ConnectionInput, auth?: PendingLogin): Promise<Connection> {
   if (!["RDP", "VNC"].includes(p.protocol || "RDP"))
     throw new Error("后端仅支持 RDP 和 VNC");
   const old = p.id ? rawConnection(p.id) : null;
@@ -455,7 +456,6 @@ export async function saveConnection(p: ConnectionInput, auth?: { login: Connect
     targetOs: p.protocol === "VNC" ? "auto" : "windows",
     groupId: p.groupId || "",
     credentialId: p.credentialId || "",
-    ...(auth?.remember ? { credential: auth.login } : {}),
     version: p.version ?? old?.version ?? 0,
     settings: {
       ...(old?.settings || {
@@ -499,7 +499,8 @@ export async function saveConnection(p: ConnectionInput, auth?: { login: Connect
     p.id ? "PATCH" : "POST",
     body,
   );
-  if (auth && !auth.remember) nextLogins.set(saved.id, { version: saved.version, login: { ...auth.login } });
+  // Keep unverified input out of the saved connection, even when "remember" is checked.
+  if (auth) nextLogins.set(saved.id, { version: saved.version, login: { ...auth.login }, remember: auth.remember });
   else nextLogins.delete(saved.id);
   metadata.connections[saved.id] = {
     ...metadata.connections[saved.id],

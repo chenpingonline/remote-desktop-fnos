@@ -92,6 +92,8 @@ type Session struct {
 	transferPublishedEntries int
 	remoteLogin              *remoteLogin
 	copyExchange             *copyExchange
+	rememberLogin            bool
+	CredentialSaved          bool               `json:"credentialSaved,omitempty"`
 	Wallpaper                *bool              `json:"wallpaper,omitempty"`
 	RenderMode               string             `json:"renderMode,omitempty"`
 	LegacyRDPConfirmed       bool               `json:"-"`
@@ -120,5 +122,6 @@ type Session struct {
 type ephemeral struct {
 	Owner, ConnectionID string
 	Login               Credential
+	Remember            bool
 	Expires             time.Time
 }

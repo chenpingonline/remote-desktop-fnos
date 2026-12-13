@@ -1,24 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { MessageSquare, RefreshCw } from "lucide-vue-next";
-import { api, ApiError, reasonLabels, reasons } from "../api";
+import { api, reasonLabels, reasons } from "../api";
 import { backend, state } from "../stores/app";
 import { toast } from "../stores/ui";
 import { formatDateTime } from "../utils/format";
 
 interface AuditEvent { connectionId?: string; id: string; action: string; objectId: string; createdAt: string }
-const fields = [
-  { key: "perUserLimit", label: "每人会话上限", max: 8 },
-  { key: "totalLimit", label: "全局会话上限", max: 16 },
-  { key: "idleTimeoutMinutes", label: "空闲超时", suffix: "分钟", max: 120 },
-  { key: "maxDurationHours", label: "最长时长", suffix: "小时", max: 24 },
-] as const;
-type Limits = Record<(typeof fields)[number]["key"] | "version", number>;
-const draft = ref<Limits>({ ...backend.limits });
-const summary = computed(() => backend.user?.admin ? backend.limits : backend.capabilities);
-const changed = computed(() => fields.some(f => draft.value[f.key] !== backend.limits?.[f.key]));
-const valid = computed(() => fields.every(f => Number.isInteger(draft.value[f.key]) &&
-  draft.value[f.key] >= 1 && draft.value[f.key] <= f.max) && draft.value.totalLimit >= draft.value.perUserLimit);
 const checking = ref(false), saving = ref(false), checkError = ref("");
 const engine = computed(() => backend.capabilities.engineReachable);
 async function checkEngine() {
@@ -28,22 +16,6 @@ async function checkEngine() {
   catch (e) { checkError.value = (e as Error).message; }
   finally { checking.value = false; }
 }
-async function saveLimits() {
-  if (!valid.value || !changed.value || saving.value) return;
-  saving.value = true;
-  try {
-    backend.limits = await api("/settings", "PATCH", draft.value);
-    draft.value = { ...backend.limits };
-    toast("会话限制已保存", { tone: "success" });
-  } catch (e) {
-    if (e instanceof ApiError && e.code === "VERSION_CONFLICT") {
-      backend.limits = await api("/settings");
-      draft.value = { ...backend.limits };
-      toast("已载入其他管理员保存的设置，请重新调整。", { tone: "danger" });
-    } else toast((e as Error).message, { tone: "danger" });
-  } finally { saving.value = false; }
-}
-
 const issues = ref<AuditEvent[]>([]), loadingIssues = ref(true), issueError = ref("");
 const older = ref<AuditEvent[]>([]), atEnd = ref(false), loadingMore = ref(false);
 const events = computed<AuditEvent[]>(() => [...backend.audit, ...older.value]);
@@ -101,7 +73,7 @@ function target(e: AuditEvent) {
 </script>
 
 <template>
-  <div class="diagnostics space-y-5">
+  <div class="space-y-5">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <h2 class="flex items-center gap-2 text-sm font-semibold" role="status">
         <span aria-hidden="true" class="h-2 w-2 rounded-full" :class="checkError || engine === undefined ? 'bg-faint' : engine ? 'bg-success' : 'bg-danger'"></span>
@@ -136,37 +108,14 @@ function target(e: AuditEvent) {
         <el-button v-if="!atEnd" :loading="loadingMore" @click="loadMore">加载更多</el-button>
       </details>
     </section>
-
-    <details v-if="summary" class="border-t border-line pt-4">
-      <summary class="cursor-pointer text-sm font-bold">会话限制
-        <span class="ml-2 inline-block text-ui-13 font-normal text-muted">每人 {{ summary.perUserLimit }} 个，全局 {{ summary.totalLimit }} 个 · 空闲 {{ summary.idleTimeoutMinutes }} 分钟断开，最长 {{ summary.maxDurationHours }} 小时</span>
-      </summary>
-      <form v-if="backend.user?.admin" class="limits-form mt-4" @submit.prevent="saveLimits">
-        <div v-for="f in fields" :key="f.key" class="limit-field">
-          <label :for="'limit-'+f.key">{{ f.label }}</label>
-          <el-input-number :id="'limit-'+f.key" v-model="draft[f.key]" :min="f.key === 'totalLimit' ? draft.perUserLimit : 1"
-            :max="f.max" :precision="0" controls-position="right" :disabled="saving">
-            <template v-if="'suffix' in f" #suffix>{{ f.suffix }}</template>
-          </el-input-number>
-        </div>
-        <el-button class="col-span-full justify-self-end" native-type="submit" type="primary" :disabled="!changed || !valid" :loading="saving">保存设置</el-button>
-      </form>
-      <p v-else class="mt-3 text-ui-13 text-muted">仅飞牛管理员可调整会话限制。</p>
-    </details>
   </div>
 </template>
 
 <style scoped>
-.diagnostics { container-type: inline-size; }
 .diag-event { padding: 9px 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
 .diag-event summary { cursor: pointer; }
 .diag-event strong { margin-right: 6px; }
 time { color: var(--text-3); font-variant-numeric: tabular-nums; margin-right: 8px; }
 .operations { max-height: 20rem; overflow: auto; }
 .operations li { display: flex; flex-wrap: wrap; gap: 4px; padding: 7px 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
-.limits-form { display: grid; max-width: 40rem; gap: 14px 36px; }
-.limit-field { display: grid; align-items: center; grid-template-columns: 6em minmax(0, 1fr); gap: 8px; }
-.limit-field label { justify-self: end; color: var(--text); font-weight: 600; }
-.limit-field .el-input-number { width: 100%; min-width: 0; }
-@container (min-width: 550px) { .limits-form { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 </style>

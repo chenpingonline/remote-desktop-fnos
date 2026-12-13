@@ -156,7 +156,10 @@ function resetForm() {
       wallpaper: props.connection.settings?.wallpaper ?? loadWallpaper(),
     });
     const once = pendingLogin(props.connection.id, props.connection.version);
-    if (once) Object.assign(login, once);
+    if (once) {
+      Object.assign(login, once.login);
+      remember.value = once.remember;
+    }
     authMode.value = form.credentialId ? "existing" : once ? "new" : "prompt";
     if (form.protocol === "VNC" && props.connection.settings?.authMode === "none") authMode.value = "none";
     const linked = wolByConnection(props.connection.id);
@@ -375,7 +378,7 @@ async function submit() {
           <el-input v-model="login.password" type="password" show-password aria-label="密码" autocomplete="new-password" />
         </el-form-item>
         <el-form-item>
-          <el-checkbox v-model="remember">记住凭据</el-checkbox>
+          <el-checkbox v-model="remember" class="remember-login">登录成功后记住凭据</el-checkbox>
         </el-form-item>
       </template>
 

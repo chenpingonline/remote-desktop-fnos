@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -12,6 +13,20 @@ type inlineCredential struct {
 	Password string `json:"password"`
 	Domain   string `json:"domain"`
 }
+
+func (login inlineCredential) validFor(c Connection) bool {
+	if c.CredentialID != "" || len(login.Password) > 16384 || len(login.Username) > 512 || len(login.Domain) > 512 {
+		return false
+	}
+	switch c.Protocol {
+	case "rdp":
+		return strings.TrimSpace(login.Username) != ""
+	case "vnc":
+		return !c.passwordlessVNC() && login.Password != "" && login.Username == "" && login.Domain == ""
+	}
+	return false
+}
+
 type connectionInput struct {
 	Connection
 	Credential *inlineCredential `json:"credential,omitempty"`

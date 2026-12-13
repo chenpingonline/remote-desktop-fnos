@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
 import { Sun, Moon, Laptop, Check, Zap, RefreshCw } from "lucide-vue-next";
+import SessionLimits from "../components/SessionLimits.vue";
 import DiagnosticsSettings from "../components/DiagnosticsSettings.vue";
 import RemoteLoginSettings from "../components/RemoteLoginSettings.vue";
 import PageToolbar from "../components/PageToolbar.vue";
@@ -131,15 +132,15 @@ onMounted(() => {
       <section
         class="rounded-2xl border border-line bg-surface p-5 shadow-card"
       >
-        <template v-if="activeTab === 'general'">
-          <div class="mb-4 flex justify-between text-sm font-bold">
+        <div v-if="activeTab === 'general'" class="general-settings">
+          <div class="mb-4 flex flex-wrap items-center justify-between gap-2 text-sm font-bold">
             <h2>基础偏好</h2>
             <span class="text-xs font-normal text-faint">保存在当前浏览器</span>
           </div>
           <el-form
-            label-position="left"
-            label-width="96px"
-            class="grid grid-cols-1 gap-x-8 sm:grid-cols-2"
+            label-position="right"
+            label-width="calc(var(--general-label-width) + 8px)"
+            class="general-fields"
           >
             <el-form-item label="界面语言">
               <el-input model-value="简体中文" disabled />
@@ -165,7 +166,8 @@ onMounted(() => {
               />
             </el-form-item>
           </el-form>
-        </template>
+          <SessionLimits />
+        </div>
         <template v-else-if="activeTab === 'remote'">
           <p v-if="backend.user?.remote" class="text-sm text-muted">仅可通过飞牛网关修改远程登录账号和密码，请以管理员身份打开应用。</p>
           <RemoteLoginSettings v-else-if="backend.user?.admin" />
@@ -482,3 +484,27 @@ onMounted(() => {
     </div>
   </div>
 </template>
+
+<style scoped>
+.general-settings {
+  container-type: inline-size;
+  --general-label-width: 6.5em;
+}
+.general-settings :deep(.general-fields) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px 36px;
+}
+.general-settings :deep(.el-form-item) { margin-bottom: 0; min-width: 0; }
+.general-settings :deep(.el-form-item__label) {
+  align-items: center;
+  height: auto;
+  padding-right: 8px;
+  font-size: inherit;
+  font-weight: 600;
+  color: var(--text);
+}
+@container (min-width: 36rem) {
+  .general-settings :deep(.general-fields) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+</style>

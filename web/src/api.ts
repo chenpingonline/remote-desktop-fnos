@@ -141,8 +141,8 @@ export const reasons: Record<string, string> = {
   USER_CLOSED: "已主动断开",
   CANCELLED: "已取消连接",
   IO_ERROR: "连接传输失败",
-  IDLE_TIMEOUT: "超过 30 分钟无操作，已断开",
-  MAX_DURATION: "已达到最长 8 小时会话时长",
+  IDLE_TIMEOUT: "无操作时间超过空闲时限，已断开",
+  MAX_DURATION: "已达到会话最长时长，已断开",
 };
 
 // 表格/列表里使用的短标签，完整说明仍保留在 reasons 中

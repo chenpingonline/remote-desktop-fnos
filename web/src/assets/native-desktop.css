@@ -834,6 +834,9 @@
   position: relative;
   flex-shrink: 0;
   overflow: clip;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 .native-desktop .remote-surface > div {
   position: absolute !important;

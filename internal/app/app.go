@@ -144,7 +144,7 @@ func New(c Config) (*App, error) {
 		a.persist(&x.s)
 	}
 	a.remote = newRemoteAccess()
-	a.limits = Limits{2, 4, 30, 8, 1}
+	a.limits = Limits{PerUser: 8, Total: 16, IdleMinutes: 30, MaxHours: 8, Version: 1}
 	var saved []byte
 	if e = a.db.QueryRow("SELECT value FROM app_settings WHERE key='limits'").Scan(&saved); e == nil {
 		if e = json.Unmarshal(saved, &a.limits); e != nil {
@@ -183,12 +183,8 @@ func (a *App) sweep() {
 			}
 			a.expireRemoteLogins(now)
 			for _, s := range a.sessions {
-				if s.State == "CREATED" && now.After(s.ExpiresAt) {
-					a.closeLocked(s, "TICKET_EXPIRED", false)
-				} else if s.State == "ACTIVE" && now.Sub(s.LastInput) > time.Duration(a.limits.IdleMinutes)*time.Minute {
-					a.closeLocked(s, "IDLE_TIMEOUT", false)
-				} else if !terminal(s.State) && now.Sub(s.CreatedAt) > time.Duration(a.limits.MaxHours)*time.Hour {
-					a.closeLocked(s, "MAX_DURATION", false)
+				if reason := a.limits.expirationReason(s, now); reason != "" {
+					a.closeLocked(s, reason, false)
 				}
 				if terminal(s.State) && s.EndedAt != nil && now.Sub(*s.EndedAt) > time.Minute {
 					delete(a.sessions, s.ID)
@@ -456,7 +452,15 @@ func (a *App) route(w http.ResponseWriter, r *http.Request, u User, p string) {
 		if e == nil {
 			c.Close()
 		}
-		respond(w, 200, map[string]any{"version": a.cfg.Version, "engineReachable": e == nil, "engineVerified": false, "rdp": "待实机验证", "vnc": "待实机验证（密码或无密码）", "clipboard": "显式文本面板；兼容性待验证", "fileTransfer": true, "audio": false, "perUserLimit": a.limits.PerUser, "totalLimit": a.limits.Total, "idleTimeoutMinutes": a.limits.IdleMinutes, "maxDurationHours": a.limits.MaxHours})
+		respond(w, 200, map[string]any{
+			"version": a.cfg.Version, "engineReachable": e == nil, "engineVerified": false,
+			"rdp": "待实机验证", "vnc": "待实机验证（密码或无密码）", "clipboard": "显式文本面板；兼容性待验证",
+			"fileTransfer": true, "audio": false,
+			"perUserLimit": a.limits.PerUser, "totalLimit": a.limits.Total,
+			"disablePerUserLimit": a.limits.DisablePerUserLimit, "disableTotalLimit": a.limits.DisableTotalLimit,
+			"idleTimeoutMinutes": a.limits.IdleMinutes, "maxDurationHours": a.limits.MaxHours,
+			"disableIdleTimeout": a.limits.DisableIdleTimeout, "disableMaxDuration": a.limits.DisableMaxDuration,
+		})
 		return
 	}
 	if p == "/session-summary" && method == "GET" {
@@ -517,10 +521,10 @@ func (a *App) route(w http.ResponseWriter, r *http.Request, u User, p string) {
 	}
 	if kind == "ephemeral-credentials" && method == "POST" {
 		var in struct {
-			ConnectionID string `json:"connectionId"`
-			Username     string `json:"username"`
-			Password     string `json:"password"`
-			Domain       string `json:"domain"`
+			inlineCredential
+			ConnectionID      string `json:"connectionId"`
+			ConnectionVersion int    `json:"connectionVersion"`
+			Remember          bool   `json:"remember"`
 		}
 		if !decode(w, r, &in) {
 			return
@@ -528,6 +532,14 @@ func (a *App) route(w http.ResponseWriter, r *http.Request, u User, p string) {
 		var c Connection
 		if a.get("connections", in.ConnectionID, u.UID, &c) != nil {
 			fail(w, 404, "NOT_FOUND", "连接不存在")
+			return
+		}
+		if (in.Remember || in.ConnectionVersion != 0) && in.ConnectionVersion != c.Version {
+			fail(w, 409, "VERSION_CONFLICT", "连接已改变，请刷新后重试")
+			return
+		}
+		if in.Remember && !in.validFor(c) {
+			fail(w, 400, "INVALID_CREDENTIAL", "无法为当前连接保存该凭据，请检查登录信息")
 			return
 		}
 		if c.passwordlessVNC() {
@@ -554,7 +566,10 @@ func (a *App) route(w http.ResponseWriter, r *http.Request, u User, p string) {
 		}
 		ref := randomID()
 		expires := time.Now().UTC().Add(60 * time.Second)
-		a.ephemerals[sha256.Sum256([]byte(ref))] = ephemeral{u.UID, c.ID, Credential{Username: in.Username, Password: in.Password, Domain: in.Domain}, expires}
+		a.ephemerals[sha256.Sum256([]byte(ref))] = ephemeral{
+			Owner: u.UID, ConnectionID: c.ID, Remember: in.Remember, Expires: expires,
+			Login: Credential{Username: in.Username, Password: in.Password, Domain: in.Domain},
+		}
 		respond(w, 201, map[string]any{"ref": ref, "expiresAt": expires})
 		return
 	}
@@ -700,12 +715,9 @@ func (a *App) writeObject(w http.ResponseWriter, r *http.Request, u User, kind, 
 			return
 		}
 		c := input.Connection
-		if input.Credential != nil {
-			login := input.Credential
-			if c.CredentialID != "" || len(login.Password) > 16384 || len(login.Username) > 512 || len(login.Domain) > 512 || (c.Protocol == "rdp" && strings.TrimSpace(login.Username) == "") || (c.Protocol == "vnc" && (login.Password == "" || login.Username != "" || login.Domain != "")) {
-				fail(w, 400, "INVALID_CREDENTIAL", "请填写有效的登录凭据；VNC 模式仅填写密码")
-				return
-			}
+		if input.Credential != nil && !input.Credential.validFor(c) {
+			fail(w, 400, "INVALID_CREDENTIAL", "请填写有效的登录凭据；VNC 模式仅填写密码")
+			return
 		}
 		if !create {
 			var old Connection

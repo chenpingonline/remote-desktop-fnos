@@ -112,17 +112,8 @@ func (a *App) sessionAPI(w http.ResponseWriter, r *http.Request, u User, id stri
 		fail(w, 400, "INVALID_TIMEZONE", "时区无效")
 		return
 	}
-	total, own := 0, 0
-	for _, s := range a.sessions {
-		if !terminal(s.State) {
-			total++
-			if s.Owner == u.UID {
-				own++
-			}
-		}
-	}
-	if total >= a.limits.Total || own >= a.limits.PerUser {
-		fail(w, 429, "SESSION_LIMIT", "已达到会话上限，请先断开其他会话")
+	if limit := a.reachedSessionLimit(u.UID); limit != "" {
+		fail(w, 429, "SESSION_LIMIT", "已达到"+limit+"会话上限，请先断开其他会话")
 		return
 	}
 	var certificate rdpcert.Info
@@ -157,6 +148,7 @@ func (a *App) sessionAPI(w http.ResponseWriter, r *http.Request, u User, id stri
 			return
 		}
 		s.Login = e.Login
+		s.rememberLogin = e.Remember
 		if e.Expires.Before(s.ExpiresAt) {
 			s.ExpiresAt = e.Expires
 		}
@@ -181,6 +173,56 @@ func (a *App) sessionAPI(w http.ResponseWriter, r *http.Request, u User, id stri
 	a.sessions[s.ID] = s
 	a.audit(u.UID, "SESSION_CREATED", s.ID)
 	respond(w, 201, s)
+}
+
+// The engine handshake can succeed before the remote host checks the password.
+// Only the first display sync promotes a requested login to a saved credential.
+func (a *App) activateLocked(s *Session) {
+	if s.State != "CONNECTING" {
+		return
+	}
+	s.State = "ACTIVE"
+	s.LastInput = time.Now()
+	s.Timer.Stop()
+	if s.rememberLogin {
+		login := inlineCredential{Username: s.Login.Username, Password: s.Login.Password, Domain: s.Login.Domain}
+		s.Login = Credential{}
+		s.rememberLogin = false
+		c := s.Config
+		c.Version++
+		// A concurrent edit must neither be overwritten nor leave an orphan.
+		if _, err := a.saveConnectionWithCredential(c, login, s.Owner, s.Config.Version, false); err == nil {
+			s.CredentialSaved = true
+			a.invalidate(s.Owner, c.ID, false)
+			a.audit(s.Owner, "SAVE_connections", c.ID)
+		}
+	}
+	a.persist(s)
+}
+
+// The caller holds a.mu through session creation so concurrent requests cannot
+// claim the same remaining slot.
+func (a *App) reachedSessionLimit(owner string) string {
+	if a.limits.DisablePerUserLimit && a.limits.DisableTotalLimit {
+		return ""
+	}
+	total, own := 0, 0
+	for _, s := range a.sessions {
+		if terminal(s.State) {
+			continue
+		}
+		total++
+		if s.Owner == owner {
+			own++
+		}
+	}
+	if !a.limits.DisableTotalLimit && total >= a.limits.Total {
+		return "全局"
+	}
+	if !a.limits.DisablePerUserLimit && own >= a.limits.PerUser {
+		return "每人"
+	}
+	return ""
 }
 
 // Dynamic resize uses the same framebuffer limits as session creation.
@@ -345,7 +387,9 @@ func (a *App) tunnel(w http.ResponseWriter, r *http.Request, u User) {
 	if s.Config.Protocol == "rdp" && r.URL.Query().Get("audio") == "pcm" {
 		p["disable-audio"] = "false"
 	}
-	s.Login = Credential{}
+	if !s.rememberLogin {
+		s.Login = Credential{}
+	}
 	a.mu.Unlock()
 	defer cancel()
 	fileTransfer := s.Config.Protocol == "rdp" && s.Config.Settings.FileTransfer
@@ -533,12 +577,7 @@ func (a *App) tunnel(w http.ResponseWriter, r *http.Request, u User) {
 			}
 			if parts[0] == "sync" && seenDisplay {
 				a.mu.Lock()
-				if s.State == "CONNECTING" {
-					s.State = "ACTIVE"
-					s.LastInput = time.Now()
-					s.Timer.Stop()
-					a.persist(s)
-				}
+				a.activateLocked(s)
 				a.mu.Unlock()
 			}
 			if parts[0] == "error" {

@@ -143,7 +143,9 @@ func TestEphemeralSingleClaimAndQuota(t *testing.T) {
 	if success.Load() != 1 {
 		t.Fatal("claims", success.Load())
 	}
-	createSession(t, a, id)
+	for i := 1; i < 8; i++ {
+		createSession(t, a, id)
+	}
 	if call(a, "alice", "POST", "/sessions", map[string]any{"connectionId": id, "display": Display{800, 600, 96}}).Code != 429 {
 		t.Fatal("quota not enforced")
 	}
@@ -363,21 +365,128 @@ func TestBackupAndExclusiveDataLock(t *testing.T) {
 		t.Fatal("restored credential invalid", e)
 	}
 }
-func TestSettingsAdministratorAndPersistence(t *testing.T) {
-	a := testApp(t)
-	if call(a, "alice", "PATCH", "/settings", Limits{1, 2, 5, 1, 1}).Code != 403 {
-		t.Fatal("unprivileged settings accepted")
-	}
-	r := httptest.NewRequest("PATCH", Prefix+"/api/v1/settings", strings.NewReader(`{"perUserLimit":1,"totalLimit":2,"idleTimeoutMinutes":5,"maxDurationHours":1,"version":1}`))
+func patchLimits(a *App, body string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest("PATCH", Prefix+"/api/v1/settings", strings.NewReader(body))
 	r.Header.Set("X-Trim-Userid", "admin")
 	r.Header.Set("X-Trim-Isadmin", "true")
 	r.Header.Set("Origin", a.cfg.Origin)
 	r.Header.Set("X-CSRF-Token", a.csrfForOrigin("admin", a.cfg.Origin))
 	w := httptest.NewRecorder()
 	a.ServeHTTP(w, r)
-	object(t, w)
-	if a.limits.PerUser != 1 {
-		t.Fatal("limits not updated")
+	return w
+}
+
+func TestSessionQuotaSettings(t *testing.T) {
+	a := testApp(t)
+	if a.limits.PerUser != 8 || a.limits.Total != 16 || a.limits.DisablePerUserLimit || a.limits.DisableTotalLimit {
+		t.Fatalf("defaults: %+v", a.limits)
+	}
+	save := func(perUser, total int, disablePerUser, disableTotal bool, want int) {
+		t.Helper()
+		v := a.limits
+		v.PerUser, v.Total = perUser, total
+		v.DisablePerUserLimit, v.DisableTotalLimit = disablePerUser, disableTotal
+		body, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w := patchLimits(a, string(body)); w.Code != want {
+			t.Fatalf("settings %+v: got %d, want %d (%s)", v, w.Code, want, w.Body.String())
+		}
+	}
+	save(33, 64, false, false, 400)
+	save(32, 65, false, false, 400)
+	save(0, 16, false, false, 400)
+	save(8, 0, true, false, 400)
+	save(32, 16, false, false, 400)
+
+	desktop := func(owner string) sessionRequest {
+		c := Connection{Name: "Desktop", Host: "localhost", Port: 5900, Protocol: "vnc", Settings: Settings{AuthMode: "none"}}
+		id := object(t, call(a, owner, "POST", "/connections", c))["id"].(string)
+		return sessionRequest{ConnectionID: id, Display: Display{800, 600, 96}}
+	}
+	alice, bob := desktop("alice"), desktop("bob")
+	open := func(owner string, req sessionRequest, want int) {
+		t.Helper()
+		w := call(a, owner, "POST", "/sessions", req)
+		if w.Code != want {
+			t.Fatalf("%s got %d, want %d: %s", owner, w.Code, want, w.Body.String())
+		}
+	}
+	save(32, 64, false, false, 200)
+	for range 32 {
+		open("alice", alice, 201)
+	}
+	open("alice", alice, 429)
+	save(32, 64, true, false, 200)
+	open("alice", alice, 201)
+	for range 31 {
+		open("bob", bob, 201)
+	}
+	open("alice", alice, 429)
+	save(32, 16, false, true, 200)
+	open("bob", bob, 201)
+	open("bob", bob, 429)
+	save(32, 16, true, true, 200)
+	open("alice", alice, 201)
+	open("bob", bob, 201)
+	save(32, 16, true, false, 200)
+	open("bob", bob, 429)
+}
+
+func TestSettingsAdministratorAndPersistence(t *testing.T) {
+	a := testApp(t)
+	if call(a, "alice", "PATCH", "/settings", Limits{PerUser: 1, Total: 2, IdleMinutes: 5, MaxHours: 1, Version: 1, DisableIdleTimeout: true}).Code != 403 {
+		t.Fatal("unprivileged settings accepted")
+	}
+	object(t, patchLimits(a, `{"perUserLimit":1,"totalLimit":2,"idleTimeoutMinutes":5,"maxDurationHours":1,"version":1}`))
+	if a.limits.PerUser != 1 || a.limits.DisableIdleTimeout || a.limits.DisableMaxDuration || a.limits.DisablePerUserLimit || a.limits.DisableTotalLimit {
+		t.Fatalf("legacy settings: %+v", a.limits)
+	}
+	object(t, patchLimits(a, `{"perUserLimit":32,"totalLimit":64,"disablePerUserLimit":true,"disableTotalLimit":true,"idleTimeoutMinutes":5,"maxDurationHours":1,"disableIdleTimeout":true,"disableMaxDuration":true,"version":2}`))
+	cfg := a.cfg
+	a.Close()
+	reopened, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	caps := object(t, call(reopened, "alice", "GET", "/capabilities", nil))
+	if caps["disablePerUserLimit"] != true || caps["disableTotalLimit"] != true ||
+		caps["perUserLimit"] != float64(32) || caps["totalLimit"] != float64(64) ||
+		caps["disableIdleTimeout"] != true || caps["disableMaxDuration"] != true ||
+		caps["idleTimeoutMinutes"] != float64(5) || caps["maxDurationHours"] != float64(1) {
+		t.Fatalf("persisted limits: %+v", caps)
+	}
+}
+
+func TestIndependentSessionTimeouts(t *testing.T) {
+	now := time.Now()
+	for _, tc := range []struct {
+		name                    string
+		disableIdle, disableMax bool
+		age, idle               time.Duration
+		want                    string
+	}{
+		{"idle only", false, true, 48 * time.Hour, time.Hour, "IDLE_TIMEOUT"},
+		{"active past max", false, true, 48 * time.Hour, time.Minute, ""},
+		{"max only", true, false, 48 * time.Hour, time.Hour, "MAX_DURATION"},
+		{"idle below max", true, false, 2 * time.Hour, time.Hour, ""},
+		{"both disabled", true, true, 48 * time.Hour, 48 * time.Hour, ""},
+		{"both enabled idle", false, false, 2 * time.Hour, time.Hour, "IDLE_TIMEOUT"},
+		{"both enabled active", false, false, 9 * time.Hour, time.Minute, "MAX_DURATION"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := Limits{IdleMinutes: 30, MaxHours: 8, DisableIdleTimeout: tc.disableIdle, DisableMaxDuration: tc.disableMax}
+			s := &Session{State: "ACTIVE", CreatedAt: now.Add(-tc.age), LastInput: now.Add(-tc.idle)}
+			if got := l.expirationReason(s, now); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+			s.State, s.ExpiresAt = "CREATED", now.Add(-time.Second)
+			if got := l.expirationReason(s, now); got != "TICKET_EXPIRED" {
+				t.Fatalf("expired ticket: %q", got)
+			}
+		})
 	}
 }
 

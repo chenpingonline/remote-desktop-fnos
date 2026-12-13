@@ -5,7 +5,72 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestRememberLoginRequiresFirstDisplayAndUnchangedConnection(t *testing.T) {
+	a := testApp(t)
+	id := object(t, call(a, "alice", "POST", "/connections", Connection{
+		Name: "Desktop", Protocol: "vnc", Host: "localhost", Port: 5900,
+	}))["id"].(string)
+	begin := func(password string) *Session {
+		t.Helper()
+		ref := object(t, call(a, "alice", "POST", "/ephemeral-credentials", map[string]any{
+			"connectionId": id, "connectionVersion": 1, "password": password, "remember": true,
+		}))["ref"].(string)
+		sid := object(t, call(a, "alice", "POST", "/sessions", sessionRequest{
+			ConnectionID: id, Ref: ref, Display: Display{800, 600, 96},
+		}))["id"].(string)
+		s := a.sessions[sid]
+		s.State = "CONNECTING"
+		s.Timer = time.NewTimer(time.Minute)
+		return s
+	}
+	checkCount := func(want int) {
+		t.Helper()
+		for _, kind := range []string{"credentials", "secrets"} {
+			var n int
+			if err := a.db.QueryRow("SELECT count(*) FROM objects WHERE kind=?", kind).Scan(&n); err != nil || n != want {
+				t.Fatalf("%s count %d, want %d: %v", kind, n, want, err)
+			}
+		}
+	}
+	for _, reason := range []string{"REMOTE_AUTH_FAILED", "CONNECT_TIMEOUT", "CANCELLED"} {
+		s := begin("rejected-password")
+		a.mu.Lock()
+		a.closeLocked(s, reason, reason != "CANCELLED")
+		a.activateLocked(s) // A late sync cannot save a cancelled login.
+		a.mu.Unlock()
+		if s.Login != (Credential{}) || s.CredentialSaved {
+			t.Fatal("unsuccessful session retained login")
+		}
+		checkCount(0)
+	}
+	first, other := begin("first-password"), begin("second-password")
+	checkCount(0)
+	a.mu.Lock()
+	a.activateLocked(first)
+	a.activateLocked(first)
+	a.activateLocked(other)
+	a.mu.Unlock()
+	checkCount(1)
+	if !first.CredentialSaved || other.CredentialSaved || other.State != "ACTIVE" ||
+		first.Login != (Credential{}) || other.Login != (Credential{}) {
+		t.Fatal("unexpected credential status after competing sessions")
+	}
+	var c Connection
+	if err := a.get("connections", id, "alice", &c); err != nil || c.Version != 2 {
+		t.Fatal("connection should be updated exactly once", err)
+	}
+	if login, err := a.login(c, "alice"); err != nil || login.Password != "first-password" {
+		t.Fatal("wrong login persisted", err)
+	}
+	if w := call(a, "alice", "POST", "/ephemeral-credentials", map[string]any{
+		"connectionId": id, "connectionVersion": 1, "password": "stale", "remember": true,
+	}); w.Code != http.StatusConflict {
+		t.Fatal("stale login accepted")
+	}
+}
 
 func TestCreateBlankPasswordCredential(t *testing.T) {
 	a := testApp(t)

@@ -19,6 +19,7 @@ import {
 import { saveSessionSettings, type SessionSettingChanges, rawConnection, refreshWorkspace, takePendingLogin, state } from "../stores/app";
 import { closeRemote, ui, toast, requestConfirm } from "../stores/ui";
 import type { CertificateInspection } from "../certificates";
+import type { ConnectionLogin } from "../types";
 import "../assets/native-desktop.css";
 
 import { localSessionFor, sessionNeedsReconnect } from "../local-sessions";
@@ -30,7 +31,7 @@ type ConnectOptions = {
   replaceSessionId?: string;
   settingChanges?: SessionSettingChanges;
 };
-type Flow = ProgressState & ConnectOptions & { inspection?: CertificateInspection };
+type Flow = ProgressState & ConnectOptions & { inspection?: CertificateInspection; remember?: boolean };
 const sessions = ref<
   {
     id: string;
@@ -258,6 +259,15 @@ async function start(
     toast((e as Error).message, { tone: "danger" }),
   );
 }
+async function startWithLogin(c: any, check: string, flow: Flow, credential: ConnectionLogin, remember: boolean) {
+  const { ref } = await api("/ephemeral-credentials", "POST", {
+    connectionId: c.id, connectionVersion: c.version, ...credential, remember,
+  });
+  if (!valid(flow)) return;
+  login.password = "";
+  flow.remember = remember;
+  await start(c, check, flow, ref);
+}
 async function authorized(
   c: any,
   check: string,
@@ -271,10 +281,7 @@ async function authorized(
   if (!c.credentialId && !(c.protocol === "vnc" && c.settings?.authMode === "none")) {
     const loginOnce = takePendingLogin(c.id, c.version);
     if (loginOnce) {
-      const { ref } = await api("/ephemeral-credentials", "POST", {
-        connectionId: c.id, ...loginOnce,
-      });
-      await start(c, check, flow, ref);
+      await startWithLogin(c, check, flow, loginOnce.login, loginOnce.remember);
       return;
     }
     Object.assign(login, { username: "", password: "", domain: "", remember: false });
@@ -294,8 +301,7 @@ async function prepareConnection(c: any, flow: Flow) {
     try {
       result = await inspect();
     } catch (e) {
-      // Rapid connections (including a fresh check after saving credentials)
-      // can hit the one-second probe limit. Retry this read-only check once.
+      // Rapid retries can hit the one-second probe limit.
       if (!(e instanceof ApiError) || e.status !== 429 || e.code !== "RATE_LIMIT") throw e;
       await new Promise((resolve) => setTimeout(resolve, 1000));
       if (!valid(flow)) return;
@@ -411,35 +417,7 @@ async function temporaryConnect() {
       password: login.password,
       domain: c.protocol === "rdp" ? login.domain : "",
     };
-    if (login.remember) {
-      // The backend commits encrypted credentials and the connection together.
-      // Use this flow's version so a concurrent edit cannot be overwritten.
-      const saved = await api("/connections/" + c.id, "PATCH", {
-        ...c,
-        credentialId: "",
-        credential,
-      });
-      login.password = "";
-      if (!valid(context.flow)) return;
-      context.connection = saved;
-      context.flow.connection = saved;
-      login.remember = false;
-      toast("凭据已加密保存，下次连接将自动使用", { tone: "success" });
-      await refreshWorkspace();
-      if (!valid(context.flow)) return;
-      loginOpen.value = false;
-      // Saving changes the connection version and invalidates the old RDP
-      // certificate check. Run the normal check again before creating a session.
-      await prepareConnection(saved, context.flow);
-      return;
-    }
-    const r = await api("/ephemeral-credentials", "POST", {
-      connectionId: c.id,
-      ...credential,
-    });
-    if (!valid(context.flow)) return;
-    login.password = "";
-    await start(c, context.check, context.flow, r.ref);
+    await startWithLogin(c, context.check, context.flow, credential, login.remember);
   } catch (e) {
     fail(e, context.flow);
   } finally {
@@ -462,6 +440,12 @@ function desktopProgress(
   if (flow.mode === "failed" || flow.mode === "ready") return;
   flow.step = stage === "connecting" ? 2 : 3;
   flow.mode = stage === "ready" ? "ready" : "running";
+  if (stage === "ready" && flow.remember) {
+    Promise.all([api("/sessions/" + id), refreshWorkspace()]).then(([session]) => {
+      if (session.credentialSaved) toast("凭据已加密保存，下次连接将自动使用", { tone: "success" });
+      else toast("已连接，但凭据未保存。下次连接时请重新输入。", { tone: "danger" });
+    }).catch(() => toast("已连接，暂时无法确认凭据是否保存", { tone: "danger" }));
+  }
 }
 function resume() {
   const flow = visibleProgress.value;
@@ -746,8 +730,8 @@ onBeforeUnmount(() => {
       :append-to="workspace"
       title="远程登录"
       :description="login.remember
-        ? '凭据将加密保存在 NAS，并关联当前连接。'
-        : '本次凭据仅用于当前会话；勾选记住后，下次无需再次输入。'"
+        ? '登录成功后，凭据才会加密保存在 NAS 并关联当前连接。'
+        : '本次凭据仅用于当前会话。'"
       @close="
         loginOpen = false;
         login.password = '';
@@ -781,7 +765,7 @@ onBeforeUnmount(() => {
           ><el-input v-model="login.domain" aria-label="远程域"
         /></el-form-item>
         <el-form-item>
-          <el-checkbox v-model="login.remember" :disabled="busy">记住凭据，下次自动使用</el-checkbox>
+          <el-checkbox v-model="login.remember" class="remember-login" :disabled="busy">记住凭据，下次自动使用</el-checkbox>
         </el-form-item>
         <p v-if="error" role="alert" class="text-xs text-danger">{{ error }}</p>
       </el-form>
