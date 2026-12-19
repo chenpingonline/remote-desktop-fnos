@@ -1,3 +1,4 @@
+export type LongPressAction = "drag" | "right" | "double";
 type Point = { x: number; y: number };
 type Tap = { point: Point; time: number };
 type Gesture = {
@@ -5,7 +6,7 @@ type Gesture = {
   start: Point;
   startedAt: number;
   doubleTap?: Point;
-  mode: "pending" | "scroll" | "drag";
+  mode: "pending" | "scroll" | "drag" | "handled";
   axis: "x" | "y";
   last: Point;
   remainder: number;
@@ -18,7 +19,11 @@ const scrollStep = 24;
 // Guacamole mouse mask bits, also used for VNC buttons 4–7.
 const wheel = { x: [32, 64], y: [8, 16] };
 
-export function bindTouchMouse(element: HTMLElement, send: (point: Point, mask: number) => void) {
+export function bindTouchMouse(
+  element: HTMLElement,
+  send: (point: Point, mask: number) => void,
+  longPressAction: () => LongPressAction,
+) {
   let gesture: Gesture | undefined;
   let lastTap: Tap | undefined;
   let holdTimer: number | undefined;
@@ -40,8 +45,17 @@ export function bindTouchMouse(element: HTMLElement, send: (point: Point, mask: 
     send(point, 0);
   }
 
-  function beginDrag() {
+  function handleHold() {
     if (gesture?.mode !== "pending") return;
+    const action = longPressAction();
+    if (action !== "drag") {
+      // Consume the rest of this touch, including any movement and release.
+      gesture.mode = "handled";
+      const point = gesture.start;
+      click(point, action === "right" ? 4 : 1);
+      if (action === "double") click(point, 1);
+      return;
+    }
     gesture.mode = "drag";
     send(gesture.start, 0);
     send(gesture.start, 1);
@@ -78,8 +92,7 @@ export function bindTouchMouse(element: HTMLElement, send: (point: Point, mask: 
       && distance(start, lastTap.point) <= tapSlop ? lastTap.point : undefined;
     gesture = { id: touch.identifier, start, startedAt: event.timeStamp, doubleTap,
       mode: "pending", axis: "y", last: start, remainder: 0 };
-    // Press before movement so even fine adjustments reach a remote slider.
-    holdTimer = window.setTimeout(beginDrag, holdTime);
+    holdTimer = window.setTimeout(handleHold, holdTime);
     lastTap = undefined;
   }, { passive: false });
 
@@ -92,7 +105,8 @@ export function bindTouchMouse(element: HTMLElement, send: (point: Point, mask: 
     const touch = event.touches[0];
     if (!gesture || event.touches.length !== 1 || touch.identifier !== gesture.id) return;
     const point = pointOf(touch);
-    if (event.timeStamp - gesture.startedAt >= holdTime) beginDrag();
+    if (event.timeStamp - gesture.startedAt >= holdTime) handleHold();
+    if (gesture.mode === "handled") return;
     if (gesture.mode === "drag") {
       gesture.last = point;
       send(point, 1);
@@ -137,6 +151,7 @@ export function bindTouchMouse(element: HTMLElement, send: (point: Point, mask: 
     const touch = event.changedTouches[0];
     if (!gesture || event.touches.length || touch.identifier !== gesture.id) return;
     const point = pointOf(touch);
+    if (event.timeStamp - gesture.startedAt >= holdTime) handleHold();
     const { start, mode, doubleTap } = gesture;
     if (mode === "drag" && distance(gesture.last, point) > 0) {
       gesture.last = point;

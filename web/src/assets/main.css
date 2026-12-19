@@ -573,6 +573,12 @@ body,
 .el-switch {
   --el-switch-on-color: var(--brand);
   --el-switch-off-color: var(--border-strong);
+  /* Keep the extra line-height around the visible track non-interactive. */
+  pointer-events: none;
+}
+
+.el-switch .el-switch__core {
+  pointer-events: auto;
 }
 
 .el-switch.is-checked .el-switch__core {

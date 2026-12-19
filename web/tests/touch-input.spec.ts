@@ -61,6 +61,44 @@ for (const protocol of ['rdp', 'vnc']) {
     }
   });
 
+  for (const [action, packets] of [
+    ['右键', ['0', '4', '0']],
+    ['双击', ['0', '1', '0', '0', '1', '0']],
+  ] as const) {
+    test(protocol + ' long press ' + action + ' fires once and survives reload', async ({ page, context }) => {
+      await openDesktop(page, protocol);
+      const openInput = async () => {
+        await page.getByRole('button', { name: '会话设置', exact: true }).tap();
+        await page.getByRole('tab', { name: '操控' }).tap();
+      };
+      await openInput();
+      const group = page.getByRole('radiogroup', { name: '单指长按' });
+      await expect(group.getByRole('radio', { name: '拖动' })).toBeChecked();
+      const choice = group.getByRole('radio', { name: action });
+      await choice.tap();
+      await expect(choice).toBeChecked();
+      await page.getByRole('button', { name: '关闭会话设置' }).tap();
+      const { x, y } = (await page.locator('.remote-surface > div').boundingBox())!;
+      const origin = { x: x + 100, y: y + 100 };
+      const cdp = await context.newCDPSession(page);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [origin] });
+      const buttons = async () => (await mouseRequests(page)).map(([, , mask]) => mask);
+      await expect.poll(buttons).toEqual(packets);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ ...origin, x: origin.x + 40 }] });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await page.touchscreen.tap(origin.x, origin.y);
+      await expect.poll(buttons).toEqual([...packets, '0', '1', '0']);
+      const events = await mouseRequests(page);
+      expect(events.every(([px, py]) => px === events[0][0] && py === events[0][1])).toBe(true);
+      await page.reload();
+      await expect(page.getByRole('tab', { selected: true })).toHaveAccessibleName(/已连接/);
+      await openInput();
+      await expect(choice).toBeChecked();
+      await choice.press('ArrowLeft');
+      await expect(group.getByRole('radio', { name: action === '双击' ? '右键' : '拖动' })).toBeChecked();
+    });
+  }
+
   for (const endEvent of ['touchEnd', 'touchCancel'] as const) {
     test(`${protocol.toUpperCase()} a held touch drags and releases on ${endEvent}`, async ({ page, context }) => {
       await openDesktop(page, protocol);

@@ -159,7 +159,7 @@ onMounted(() => {
                 <el-option label="会话记录" value="sessions" />
               </el-select>
             </el-form-item>
-            <el-form-item label="断开前确认">
+            <el-form-item for="" label="断开前确认">
               <el-switch
                 v-model="state.settings.confirmDisconnect"
                 aria-label="断开前确认"

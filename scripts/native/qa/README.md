@@ -25,17 +25,38 @@ docker build --platform linux/amd64 --build-arg NATIVE_IMAGE="remote-desktop-nat
 docker run --rm --platform linux/amd64 --network none remote-desktop-unicode-rdp-qa
 ```
 
-文件传输回归通过 XRDP 的重定向盘逐字节比对文件，覆盖同名保护、未写完的上传、嵌套目录和空文件下载。测试容器需要 FUSE，在已构建的 QA 镜像上执行：
+磁盘映射回归使用 Go 测试中的临时目录和授权服务，通过 XRDP 的重定向盘检查目录权限、嵌套目录和空文件读写。测试容器需要 FUSE，在已构建的 QA 镜像上执行：
 
 ```bash
+mkdir -p build
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o build/rd-map-amd64.test ./internal/app
 docker run --rm --platform linux/amd64 --network none --device /dev/fuse \
   --cap-add SYS_ADMIN --security-opt apparmor=unconfined \
-  -e QA_FILE_TRANSFER=1 remote-desktop-full-rdp-qa
+  -v "$PWD/build/rd-map-amd64.test:/app.test:ro" -v "$PWD/scripts/native/qa:/scripts:ro" \
+  -e RD_MAPPED_DRIVE_CLIENT=/scripts/test-xrdp-mapping.sh remote-desktop-full-rdp-qa \
+  /app.test -test.run '^TestDiskMapping$' -test.v
 ```
 
-在构建好的原生镜像中检查传输盘单文件和会话写入上限，使用稀疏文件测试边界。
+在构建好的原生镜像中测试单屏 RDP 缩放。脚本编译镜像内实际的 Guacamole 显示通道代码，用模拟时钟检查通道就绪前的请求、同尺寸补发、重复能力通知、重连、窗口调整和 96 DPI 场景。测试检查交给 FreeRDP 的显示布局，无法断言 Windows 已应用缩放。
 
 ```bash
 docker run --rm --platform linux/amd64 --network none -v "$PWD/scripts/native/qa:/qa:ro" \
-  "remote-desktop-native:guac1.6.0-freerdp${version}-amd64" sh /qa/test-transfer-limits.sh
+  "remote-desktop-native:guac1.6.0-freerdp${version}-amd64" sh /qa/test-display-scaling.sh
+```
+
+在构建好的原生镜像中测试 Guacamole 磁盘访问与 Go 授权服务。模拟飞牛授权接口，检查只读访问、写入、重命名、删除和越权拒绝。
+
+```bash
+mkdir -p build
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o build/rd-map-amd64.test ./internal/app
+docker run --rm --platform linux/amd64 --network none -v "$PWD/scripts/native/qa:/qa:ro" \
+  -v "$PWD/build/rd-map-amd64.test:/app.test:ro" "remote-desktop-native:guac1.6.0-freerdp${version}-amd64" sh /qa/test-disk-mapping.sh
+```
+
+在小容量套接字上并发发送 1 MiB 剪贴板文本和刷新请求，检查完整正文及下一条 RFB 消息。测试只在进程内使用合成数据。
+
+```bash
+docker run --rm --platform linux/amd64 --network none -v "$PWD/scripts/native/qa:/qa:ro" \
+  "remote-desktop-native:guac1.6.0-freerdp${version}-amd64" sh -ec \
+  'cc -pthread /qa/test-vnc-writes.c -lvncclient -o /tmp/test-writes && LD_LIBRARY_PATH=/out/lib /tmp/test-writes'
 ```

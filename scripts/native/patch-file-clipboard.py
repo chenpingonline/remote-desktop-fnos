@@ -33,7 +33,9 @@ end = src.index("\n}", begin)
 replace(c, src[begin:end], '''    file_clipboard* f = clipboard->files;
     if (file_directory(clipboard)) {
         target_cancel(clipboard);
-        int had_files = f->source_path || f->file_format;
+        pthread_mutex_lock(&rdp_client->message_lock);
+        int had_files = !f->local_owner && f->file_format;
+        f->local_owner = 0;
         source_clear(f);
         f->file_format = 0;
         for (UINT32 i = 0; i < format_list->numFormats; i++) {
@@ -46,6 +48,7 @@ replace(c, src[begin:end], '''    file_clipboard* f = clipboard->files;
         }
         if (f->file_format) file_event(clipboard, "pending");
         else if (had_files) file_event(clipboard, "clear");
+        pthread_mutex_unlock(&rdp_client->message_lock);
     }
 
     UINT32 wanted = f->file_format;
@@ -67,6 +70,9 @@ replace(c, "    clipboard->cliprdr = NULL;", """    pthread_mutex_lock(&rdp_clie
     clipboard->files->ready = 0;
     clipboard->cliprdr = NULL;
     target_reset(clipboard);
+    if (clipboard->files->file_format) file_event(clipboard, "clear");
+    source_clear(clipboard->files);
+    clipboard->files->file_format = 0;
     pthread_mutex_unlock(&rdp_client->message_lock);""")
 replace(c, "    guac_iconv_write* remote_writer;", '''
     if (file_directory(clipboard) && format_data_request->requestedFormatId == FILE_FORMAT)
@@ -89,7 +95,13 @@ replace(c, "    /* Ignore received data if copy has been disabled */", '''
         return guac_rdp_cliprdr_send_format_data_request(cliprdr, f->queued_format);
     }
     if (f->file_format && clipboard->requested_format == f->file_format)
-        return source_descriptors(cliprdr, format_data_response);
+    {
+        guac_rdp_client* owner = clipboard->client->data;
+        pthread_mutex_lock(&owner->message_lock);
+        UINT result = f->local_owner ? CHANNEL_RC_OK : source_descriptors(cliprdr, format_data_response);
+        pthread_mutex_unlock(&owner->message_lock);
+        return result;
+    }
     if (!(format_data_response->common.msgFlags & CB_RESPONSE_OK))
         return CHANNEL_RC_OK;
     /* Ignore received data if copy has been disabled */''')
@@ -138,6 +150,9 @@ replace(c, "    /* Respond with capabilities ... */", """
     pthread_mutex_lock(&rdp->message_lock);
     clipboard->files->ready = 0;
     target_reset(clipboard);
+    if (clipboard->files->file_format) file_event(clipboard, "clear");
+    source_clear(clipboard->files);
+    clipboard->files->file_format = 0;
     clipboard->files->format_pending = clipboard->files->superseded = 0;
     clipboard->files->queued_format = 0;
     pthread_mutex_unlock(&rdp->message_lock);
@@ -157,7 +172,8 @@ replace(c, "    int retval = cliprdr->ClientFormatList(cliprdr, &format_list);",
     target_clear(f, text_id);
     int retval = cliprdr->ClientFormatList(cliprdr, &format_list);
     if (retval) list_send_failed(f);
-    else if (initial) f->ready = 1;""")
+    else if (initial) f->ready = 1;
+    else take_clipboard_ownership(clipboard);""")
 # CF_LOCALE accompanies CF_TEXT when using an explicitly configured code page.
 replace(c, "{ .formatId = CF_TEXT },\n            { .formatId = CF_UNICODETEXT }",
         "{ .formatId = CF_UNICODETEXT },\n            { .formatId = CF_TEXT },\n            { .formatId = CF_LOCALE }")

@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"remote-desktop/internal/guac"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -68,7 +69,12 @@ func (s *Supervisor) launch(ctx context.Context) error {
 	cmd.SysProcAttr = processAttrs()
 	// A forked worker must not hold Wait open through inherited log pipes.
 	cmd.WaitDelay = 2 * time.Second
-	cmd.Env = append(append(os.Environ(), s.runtimeEnv...), "LD_LIBRARY_PATH="+filepath.Join(filepath.Dir(s.path), "../lib"), "SSL_CERT_DIR="+filepath.Join(filepath.Dir(s.path), "../ca-certificates"), "OPENSSL_MODULES="+filepath.Join(filepath.Dir(s.path), "../lib/ossl-modules"))
+	for _, v := range os.Environ() {
+		if !strings.HasPrefix(v, "TRIM_API_TOKEN=") {
+			cmd.Env = append(cmd.Env, v)
+		}
+	}
+	cmd.Env = append(append(cmd.Env, s.runtimeEnv...), "LD_LIBRARY_PATH="+filepath.Join(filepath.Dir(s.path), "../lib"), "SSL_CERT_DIR="+filepath.Join(filepath.Dir(s.path), "../ca-certificates"), "OPENSSL_MODULES="+filepath.Join(filepath.Dir(s.path), "../lib/ossl-modules"))
 	// FreeRDP forwards warnings/errors through guacd at debug level. Keep
 	// that transport enabled, but suppress FreeRDP informational/debug events.
 	cmd.Env = append(cmd.Env, "WLOG_LEVEL=WARN")

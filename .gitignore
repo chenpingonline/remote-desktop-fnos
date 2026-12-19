@@ -9,6 +9,7 @@ packaging/remote-desktop/app/lib/
 *.fpk
 .DS_Store
 scripts/native/*.tar.gz
+scripts/native/vnc.*.tar.xz
 web/test-results/
 web/playwright-report/
 packaging/remote-desktop/app/ca-certificates/

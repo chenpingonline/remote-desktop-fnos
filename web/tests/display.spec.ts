@@ -25,7 +25,8 @@ test('session dropdowns work without Popover support on a narrow screen', async 
       }
     }
   });
-  for (const name of ['画质模式', '画面缩放', '分辨率', '键盘映射']) {
+  for (const [tab, name] of [['画质', '画质预设'], ['画质', '画质模式'], ['显示', '画面缩放'], ['显示', '分辨率'], ['操控', '键盘映射']]) {
+    await page.getByRole('tab', { name: tab, exact: true }).click();
     const trigger = page.getByRole('combobox', { name, exact: true });
     const menu = page.getByRole('listbox', { name, exact: true });
     await trigger.click();
@@ -53,16 +54,106 @@ test('a narrow desktop browser hides the software keyboard', async ({ page }) =>
   await expect(page.getByRole('textbox', { name: '远程键盘输入' })).toHaveCount(0);
 });
 
+test('HiDPI ignores a saved opt-out on connect, resize and reconnect', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('remote-desktop.hidpi.rdp', 'false'));
+  await page.goto(preview + '?workspace&rdp');
+  const display = () => page.evaluate(() => (window as any).__createdSessions.at(-1)?.display);
+  const lastWidth = () => page.evaluate(() => (window as any).__displayRequests.at(-1)?.width);
+  await expect.poll(display).toMatchObject({ width: 2400, dpi: 192 });
+  await page.getByRole('button', { name: '会话设置', exact: true }).click();
+  await page.getByRole('tab', { name: '画质', exact: true }).click();
+  await expect(page.getByText('HiDPI', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '重新连接并应用' })).toHaveCount(0);
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await expect.poll(lastWidth).toBe(2200);
+  await page.getByRole('switch', { name: '桌面壁纸' }).click();
+  await page.getByRole('button', { name: '重新连接并应用' }).click();
+  await expect.poll(display).toMatchObject({ width: 2200, dpi: 192 });
+  await page.reload();
+  await expect.poll(display).toMatchObject({ width: 2200, dpi: 192 });
+});
+
+test('HiDPI keeps the fixed resolution and is absent in dual-screen and VNC sessions', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('remote-desktop.hidpi.rdp', 'false');
+    localStorage.setItem('remote-desktop.resolution.rdp', '1920x1080');
+  });
+  const open = page.getByRole('button', { name: '会话设置', exact: true });
+  const toggle = page.getByRole('switch', { name: 'HiDPI' });
+  const display = () => page.evaluate(() => (window as any).__createdSessions.at(-1)?.display);
+  await page.goto(preview + '?workspace&rdp&ignore-resize');
+  await open.click();
+  await page.getByRole('tab', { name: '画质', exact: true }).click();
+  await expect(toggle).toHaveCount(0);
+  await expect.poll(display).toEqual({ width: 1920, height: 1080, dpi: 192 });
+  for (const query of ['?workspace&rdp&dual', '?workspace']) {
+    await page.goto(preview + query);
+    await open.click();
+    await page.getByRole('tab', { name: '画质', exact: true }).click();
+    await expect(toggle).toHaveCount(0);
+  }
+});
+
+test('automatic RDP resolution hides fill and native size and preserves manual zoom', async ({ page }) => {
+  await page.goto(preview + '?workspace&rdp');
+  await page.getByRole('button', { name: '会话设置', exact: true }).click();
+  const zoom = page.getByRole('combobox', { name: '画面缩放' });
+  const native = page.getByRole('option', { name: '像素原始尺寸' });
+  const fill = page.getByRole('option', { name: '铺满窗口（拉伸）' });
+  await selectResolution(page, '3840 × 2160');
+  await zoom.click();
+  await native.click();
+  await expect(page.locator('.remote-surface')).toHaveCSS('width', '1920px');
+  await selectResolution(page, '自动跟随窗口');
+  await expect(zoom).toHaveText('适应窗口（保持比例）');
+  await expect(page.locator('.remote-canvas')).toHaveClass(/remote-canvas-fit/);
+  await expect.poll(() => page.locator('.remote-canvas').evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+  await zoom.click();
+  await expect(native).toHaveCount(0);
+  await expect(fill).toHaveCount(0);
+  await zoom.press('Escape');
+  await selectResolution(page, '1920 × 1080');
+  await zoom.click();
+  await fill.click();
+  await expect(zoom).toHaveText('铺满窗口（拉伸）');
+  await selectResolution(page, '自动跟随窗口');
+  await expect(zoom).toHaveText('适应窗口（保持比例）');
+  await zoom.click();
+  await expect(fill).toHaveCount(0);
+  await page.getByRole('option', { name: '放大 125%' }).click();
+  await selectResolution(page, '1920 × 1080');
+  await zoom.click();
+  await expect(native).toBeVisible();
+  await zoom.press('Escape');
+  await selectResolution(page, '自动跟随窗口');
+  await expect(zoom).toHaveText('放大 125%');
+});
+
+test('VNC and dual screen RDP keep fill and native size', async ({ page }) => {
+  for (const query of ['?workspace', '?workspace&rdp&dual']) {
+    await page.goto(preview + query);
+    await page.getByRole('button', { name: '会话设置', exact: true }).click();
+    const zoom = page.getByRole('combobox', { name: '画面缩放' });
+    await zoom.click();
+    await expect(page.getByRole('option', { name: '铺满窗口（拉伸）' })).toBeVisible();
+    await page.getByRole('option', { name: '像素原始尺寸' }).click();
+    await expect(zoom).toHaveText('像素原始尺寸');
+  }
+});
+
 test('Retina renders native pixels and stages content DPI until explicit reconnect', async ({ page }) => {
   await page.goto(preview);
   await expect.poll(() => page.evaluate(() => (window as any).__displayRequests.length)).toBe(1);
   await expect.poll(() => page.evaluate(() => (window as any).__displayRequests[0].width)).toBe(2400);
   await settings(page);
   await page.getByRole('combobox', { name: '画面缩放', exact: true }).click();
-  await page.getByRole('option', { name: '像素原始尺寸', exact: true }).click();
+  await expect(page.getByRole('option', { name: '像素原始尺寸', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('option', { name: '铺满窗口（拉伸）', exact: true })).toHaveCount(0);
+  await page.getByRole('option', { name: '适应窗口（保持比例）', exact: true }).click();
   await expect.poll(() => page.locator('.remote-canvas > div').evaluate((el) => el.getBoundingClientRect().width)).toBe(1200);
   await page.getByRole('radio', { name: '大', exact: true }).click();
   await expect(page.getByRole('button', { name: '重新连接并应用', exact: true })).toBeEnabled();
+  await page.getByRole('tab', { name: '画质', exact: true }).click();
   await page.getByRole('combobox', { name: '画质模式', exact: true }).click();
   await page.getByRole('option', { name: '清晰优先', exact: true }).click();
   await expect(page.locator('.session-settings-footer')).toContainText('画质模式、内容大小待应用');

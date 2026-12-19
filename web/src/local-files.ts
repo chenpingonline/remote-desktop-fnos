@@ -1,4 +1,4 @@
-// Clipboard, transfer drive and station must accept the same individual file.
+// Clipboard and station must accept the same individual file.
 export const fileLimit = 2 * 1024 ** 3;
 
 export function hasFiles(data: DataTransfer) {

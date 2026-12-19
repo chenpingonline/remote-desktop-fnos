@@ -52,16 +52,20 @@ COPY patch-nla-account-auth.py /tmp/patch-nla-account-auth.py
 RUN python3 /tmp/patch-nla-account-auth.py && make -C src/protocols/rdp -j4 && make -C src/protocols/rdp install
 COPY file-clipboard.c src/protocols/rdp/channels/file-clipboard.c
 COPY patch-file-clipboard.py /tmp/patch-file-clipboard.py
-COPY patch-file-transfer.py /tmp/patch-file-transfer.py
+COPY mapped-drive.c src/protocols/rdp/mapped-drive.c
+COPY patch-disk-mapping.py /tmp/patch-disk-mapping.py
 COPY patch-dual-screen.py /tmp/patch-dual-screen.py
 COPY rdp-horizontal-wheel.patch /tmp/rdp-horizontal-wheel.patch
-RUN python3 /tmp/patch-file-clipboard.py && python3 /tmp/patch-file-transfer.py && python3 /tmp/patch-dual-screen.py && patch -p1 < /tmp/rdp-horizontal-wheel.patch && make -C src/protocols/rdp -j4 LIBS="$(pkg-config --libs icu-uc)" && make -C src/protocols/rdp install
-COPY vnc-clipboard-write.patch /tmp/vnc-clipboard-write.patch
-RUN patch -p1 < /tmp/vnc-clipboard-write.patch && make -C src/protocols/vnc -j4 && make -C src/protocols/vnc install
+RUN python3 /tmp/patch-file-clipboard.py && python3 /tmp/patch-disk-mapping.py && python3 /tmp/patch-dual-screen.py && patch -p1 < /tmp/rdp-horizontal-wheel.patch && make -C src/protocols/rdp -j4 LIBS="$(pkg-config --libs icu-uc)" && make -C src/protocols/rdp install
+COPY vnc-encoding.patch /tmp/vnc-encoding.patch
+RUN patch -p1 --fuzz=0 < /tmp/vnc-encoding.patch && make -C src/protocols/vnc -j4 && make -C src/protocols/vnc install
 COPY patch-frame-rate-limit.py /tmp/patch-frame-rate-limit.py
 RUN python3 /tmp/patch-frame-rate-limit.py && make -C src/libguac -j4 && make -C src/libguac install && \
     make -C src/protocols/rdp -j4 LIBS="$(pkg-config --libs icu-uc)" && make -C src/protocols/rdp install && \
     make -C src/protocols/vnc -j4 && make -C src/protocols/vnc install
+COPY rdp-display-refresh.patch /tmp/rdp-display-refresh.patch
+RUN patch -p1 --fuzz=0 < /tmp/rdp-display-refresh.patch && \
+    make -C src/protocols/rdp -j4 LIBS="$(pkg-config --libs icu-uc)" && make -C src/protocols/rdp install
 RUN mkdir -p /out/bin /out/lib /out/licenses && cp /opt/remote-desktop/sbin/guacd /out/bin/ && cp -aL /opt/remote-desktop/lib/*.so* /out/lib/ && cp LICENSE /out/licenses/Guacamole-LICENSE && cp NOTICE /out/licenses/Guacamole-NOTICE && dpkg-query -W > /out/dependencies.tsv && \
  install -D -m644 /opt/remote-desktop/lib/freerdp3/libguac-common-svc-client.so /out/lib/freerdp3/libguac-common-svc-client.so && \
  find /opt/remote-desktop -type f -name '*.so*' -o -name guacd | xargs ldd | awk '/=> \/(usr\/)?lib/{print $3}' | sort -u | while read lib; do case "$lib" in */libc.so.*|*/libm.so.*|*/libpthread.so.*|*/libdl.so.*|*/librt.so.*|*/ld-linux*) ;; *) cp -L "$lib" /out/lib/ ;; esac; done && \
@@ -75,6 +79,8 @@ COPY check-crypto.c /tmp/check-crypto.c
 RUN mkdir -p /out/lib/ossl-modules && cp -L /usr/lib/$(dpkg-architecture -qDEB_HOST_MULTIARCH)/ossl-modules/legacy.so /out/lib/ossl-modules/ && \
  cc /tmp/check-crypto.c $(pkg-config --cflags --libs winpr3) -o /out/bin/nla-crypto-check && \
  LD_LIBRARY_PATH=/out/lib OPENSSL_MODULES=/out/lib/ossl-modules /out/bin/nla-crypto-check
+COPY vnc.orig.tar.xz vnc.debian.tar.xz libvncclient-write.patch build-libvncclient.sh /tmp/vnc/
+RUN sh /tmp/vnc/build-libvncclient.sh
 COPY test-vnc-password-auth.py /tmp/test-vnc-password-auth.py
 RUN python3 /tmp/test-vnc-password-auth.py
 COPY pin-rdp-certificate.c /tmp/pin-rdp-certificate.c

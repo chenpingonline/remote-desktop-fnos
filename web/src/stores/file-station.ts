@@ -1,8 +1,7 @@
 import { ref } from "vue";
 import { api } from "../api";
-import { uploadClipboardFiles } from "../clipboard-upload";
+import { batchEntries, type LocalBatch, uploadClipboardFiles, type StationFile } from "../clipboard-upload";
 
-type StationFile = { id: string; name: string; size: number; token: string; expires: string };
 const route = "/file-station";
 export const defaultStationSettings = { fileMiB: 2048, totalMiB: 4096, maxFiles: 64, keepHours: 24 };
 type StationSettings = typeof defaultStationSettings;
@@ -13,6 +12,7 @@ export function stationSize(mib: number) {
 }
 
 export const stationFiles = ref<StationFile[]>([]);
+export const stationPending = ref<StationFile[]>([]);
 export const stationProgress = ref("");
 export const stationError = ref("");
 export const stationLoading = ref(false);
@@ -24,6 +24,7 @@ export function clearStation() {
   generation++;
   revision++;
   stationFiles.value = [];
+  stationPending.value = [];
   stationSettings.value = { ...defaultStationSettings };
   stationProgress.value = stationError.value = "";
   stationLoading.value = false;
@@ -33,11 +34,13 @@ export async function refreshStation() {
   const current = ++revision;
   stationLoading.value = true;
   try {
-    const result = await api<{ items: StationFile[]; settings: StationSettings }>(route);
+    const result = await api<{ items: StationFile[]; pending?: StationFile[]; settings: StationSettings }>(route);
     if (current === revision) {
       stationFiles.value = result.items;
+      stationPending.value = result.pending ?? [];
       stationSettings.value = result.settings ?? { ...defaultStationSettings };
     }
+    return result;
   } catch (error) {
     if (current === revision) stationError.value = (error as Error).message;
   } finally {
@@ -54,27 +57,42 @@ export async function saveStationSettings(settings: StationSettings) {
   await refreshStation();
 }
 
-export async function uploadToStation(files: File[]) {
-  if (!files.length || stationProgress.value) return;
+// Local picks, drops and pastes share the same account-scoped list.
+// A remote offer already has its bytes on the NAS.
+export async function uploadToStation(source: LocalBatch | string, onProgress?: (value: number) => void, resume?: StationFile) {
+  if (!source.length) return;
+  if (stationProgress.value) {
+    stationError.value = "正在上传，请稍后重试";
+    return;
+  }
   const current = generation;
   const active = () => generation === current;
+  const progress = (value: number) => {
+    stationProgress.value = value + "%";
+    onProgress?.(value);
+  };
   stationError.value = "";
+  progress(0);
   try {
-    for (const [i, file] of files.entries()) {
-      if (!active()) return;
-      const progress = (value: number) => {
-        stationProgress.value = (files.length > 1 ? (i + 1) + "/" + files.length + " · " : "") + value + "%";
-      };
-      progress(0);
-      try {
-        const limit = stationSettings.value.fileMiB;
-        if (file.size > limit * 1024 ** 2) throw new Error("单个文件不能超过 " + stationSize(limit));
-        await uploadClipboardFiles(route, [file], progress, active);
-        if (active()) await refreshStation();
-      } catch (error) {
-        if (active()) stationError.value = file.name + " 上传失败，" + (error as Error).message;
-        break;
-      }
+    let token: string | undefined;
+    if (typeof source === "string") {
+      token = (await api<{ token: string }>(route, "POST", { source })).token;
+    } else {
+      const list = await refreshStation();
+      if (!active() || !list) return;
+      const limit = stationSettings.value.fileMiB;
+      const entries = batchEntries(source);
+      if (entries.some(({file}) => file && file.size > limit * 1024 ** 2))
+        throw new Error("单个文件不能超过 " + stationSize(limit));
+      token = await uploadClipboardFiles(route, entries, list.items, progress, active, resume);
+    }
+    if (!active() || !token) return;
+    await refreshStation();
+    if (active()) return token;
+  } catch (error) {
+    if (active()) {
+      await refreshStation();
+      if (active()) stationError.value = (error as Error).message || "文件上传失败";
     }
   } finally {
     if (active()) stationProgress.value = "";

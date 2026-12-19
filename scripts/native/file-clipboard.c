@@ -1,7 +1,7 @@
 /* RDP file clipboard extension for the pinned Guacamole/FreeRDP build.
- * The source writes a bounded snapshot. The web client only sees a capability
- * for it. The destination opens it inside the authenticated owner's directory.
- * Included by cliprdr.c. Source state belongs to the CLIPRDR callback thread. */
+ * Copy publishes names and sizes only. A browser request selects one file for
+ * download or all files for an explicit cross-session paste. The RDP message
+ * lock serializes source state with the browser and channel callbacks. */
 #include <fcntl.h>
 #include <sys/random.h>
 #include <sys/stat.h>
@@ -13,7 +13,7 @@
 
 #define FILE_MIME "application/x-fnos-rdp-files"
 #define FILE_LIMIT (2U << 30)
-#define FILE_COUNT 64
+#define FILE_COUNT 512
 #define DESCRIPTOR_SIZE 592
 #define RANGE_SIZE (128U * 1024)
 #define FILE_FORMAT 0xc001
@@ -28,9 +28,12 @@ typedef struct {
 typedef struct file_clipboard {
     file_snapshot source, target;
     char* source_path;
+    char* download_path;
+    char offer[33];
+    UINT32 selected; /* FILE_COUNT means a cross-session paste. */
     UINT32 index, position, stream_id, requested;
     UINT32 file_format, queued_format;
-    int format_pending, superseded;
+    int format_pending, superseded, local_owner;
     pthread_mutex_t target_lock;
     int ready; /* Protected by the RDP message lock. */
     UINT32 sent_lists, received_lists, waiting_list;
@@ -150,6 +153,10 @@ static void source_clear(file_clipboard* f) {
     if (f->source_path) unlink(f->source_path);
     free(f->source_path);
     f->source_path = NULL;
+    if (f->download_path) unlink(f->download_path);
+    free(f->download_path);
+    f->download_path = NULL;
+    f->offer[0] = 0;
     f->index = f->position = f->requested = 0;
 }
 
@@ -163,6 +170,15 @@ static void clipboard_event(guac_rdp_clipboard* cb, const char* mime, const char
 
 static void file_event(guac_rdp_clipboard* cb, const char* event) {
     clipboard_event(cb, FILE_MIME, event);
+}
+
+/* Local text/file offers replace the remote clipboard too. Ignore any
+ * outstanding descriptor reply until Windows announces a new format list. */
+static void take_clipboard_ownership(guac_rdp_clipboard* cb) {
+    file_clipboard* f = cb->files;
+    if (!f->local_owner && f->file_format) file_event(cb, "clear");
+    f->local_owner = 1;
+    source_clear(f);
 }
 
 static void text_list_event(guac_rdp_clipboard* cb, UINT32 id, int ok) {
@@ -182,12 +198,26 @@ static UINT file_failure(guac_rdp_clipboard* cb) {
     return CHANNEL_RC_OK;
 }
 
-/* Retain only regular files with a plain basename. Validate the original
- * wire bytes too, as the FreeRDP parser normalizes some malformed names. */
+/* Only parent-first trees with relative Windows paths are accepted.
+ * Never resolve a clipboard path on the NAS filesystem. */
+static UINT32 descriptor_count(const BYTE* data) {
+    return data[0] | (data[1] << 8) | ((UINT32)data[2] << 16) | ((UINT32)data[3] << 24);
+}
+
+static int in_selection(const file_snapshot* s, UINT32 root, UINT32 i) {
+    if (root == FILE_COUNT || root == i) return 1;
+    const BYTE* d = s->descriptors + 4 + root * DESCRIPTOR_SIZE;
+    if (!(d[36] & FILE_ATTRIBUTE_DIRECTORY)) return 0;
+    const BYTE* name = s->descriptors + 4 + i * DESCRIPTOR_SIZE + 72;
+    size_t n = 0;
+    while (d[72+n] || d[73+n]) n += 2;
+    return !memcmp(name, d+72, n) && name[n] == '\\' && !name[n+1];
+}
+
 static int snapshot_descriptors(file_snapshot* s, const BYTE* data, UINT32 length) {
     if (!data || length < 4 || length > 4 + FILE_COUNT * DESCRIPTOR_SIZE) return 0;
-    UINT32 count = data[0];
-    if (!count || count > FILE_COUNT || data[1] || data[2] || data[3] ||
+    UINT32 count = descriptor_count(data);
+    if (!count || count > FILE_COUNT ||
             length != 4 + count * DESCRIPTOR_SIZE) return 0;
     FILEDESCRIPTORW* list = NULL;
     UINT32 parsed = 0;
@@ -199,16 +229,32 @@ static int snapshot_descriptors(file_snapshot* s, const BYTE* data, UINT32 lengt
     for (UINT32 i = 0; i < count; i++) {
         const FILEDESCRIPTORW* d = &list[i];
         const BYTE* name = data + 4 + i * DESCRIPTOR_SIZE + 72;
-        size_t n = 0;
+        size_t n = 0, parent = 0;
         for (; n < 260; n++) {
             UINT16 ch = name[n*2] | (name[n*2+1] << 8);
             if (!ch) break;
-            if (ch < 32 || (ch < 128 && strchr("/\\:*?\"<>|", ch))) goto invalid;
+            if (ch < 32 || (ch < 128 && strchr("/:*?\"<>|", ch))) goto invalid;
+            if (ch == '\\') {
+                if (n == parent || (!name[n*2-1] &&
+                        (name[n*2-2] == '.' || name[n*2-2] == ' '))) goto invalid;
+                parent = n + 1;
+            }
         }
-        if (!n || n == 260 || (!name[2*n-1] &&
+        if (n == parent || n == 260 || (!name[2*n-1] &&
                 (name[2*n-2] == '.' || name[2*n-2] == ' '))) goto invalid;
-        if (!(d->dwFlags & FD_FILESIZE) || d->nFileSizeHigh ||
-                (d->dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
+        if (parent) {
+            size_t bytes = (parent-1)*2;
+            UINT32 j;
+            for (j = 0; j < i; j++) {
+                const BYTE* prev = data + 4 + j*DESCRIPTOR_SIZE;
+                if ((prev[36] & FILE_ATTRIBUTE_DIRECTORY) && !prev[72+bytes] &&
+                        !prev[73+bytes] && !memcmp(prev+72, name, bytes)) break;
+            }
+            if (j == i) goto invalid;
+        }
+        int directory = d->dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY;
+        if ((!directory && !(d->dwFlags & FD_FILESIZE)) || d->nFileSizeHigh ||
+                (directory && d->nFileSizeLow) || (d->dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
                 d->nFileSizeLow > FILE_LIMIT - (total - length)) goto invalid;
         s->offsets[i] = total;
         total += d->nFileSizeLow;
@@ -231,6 +277,7 @@ static UINT file_next(CliprdrClientContext* ctx) {
     file_clipboard* f = cb->files;
     file_snapshot* s = &f->source;
     while (f->index < s->count) {
+        if (!in_selection(s, f->selected, f->index)) { f->index++; continue; }
         UINT32 size = s->offsets[f->index + 1] - s->offsets[f->index];
         if (f->position < size) {
             UINT32 left = size - f->position;
@@ -249,8 +296,22 @@ static UINT file_next(CliprdrClientContext* ctx) {
     int error = fclose(s->fp);
     s->fp = NULL;
     if (error) return file_failure(cb);
-    file_event(cb, strrchr(f->source_path, '/') + 1);
+    if (f->selected == FILE_COUNT)
+        file_event(cb, strrchr(f->source_path, '/') + 1);
+    else {
+        char result[96];
+        snprintf(result, sizeof(result), "download:%s:%u:%s", f->offer, f->selected,
+                strrchr(f->download_path, '-') + 1);
+        file_event(cb, result);
+    }
     return CHANNEL_RC_OK;
+}
+
+static int random_file_id(char token[33]) {
+    BYTE random[16];
+    if (getrandom(random, sizeof(random), 0) != sizeof(random)) return 0;
+    for (size_t i = 0; i < sizeof(random); i++) snprintf(token + 2*i, 3, "%02x", random[i]);
+    return 1;
 }
 
 static UINT source_descriptors(CliprdrClientContext* ctx, const CLIPRDR_FORMAT_DATA_RESPONSE* r) {
@@ -258,26 +319,97 @@ static UINT source_descriptors(CliprdrClientContext* ctx, const CLIPRDR_FORMAT_D
     file_clipboard* f = cb->files;
     file_snapshot* s = &f->source;
     if (!(r->common.msgFlags & CB_RESPONSE_OK) ||
-            !snapshot_descriptors(s, r->requestedFormatData, r->common.dataLen))
+            !snapshot_descriptors(s, r->requestedFormatData, r->common.dataLen) ||
+            !random_file_id(f->offer))
         return file_failure(cb);
-    BYTE random[16];
-    if (getrandom(random, sizeof(random), 0) != sizeof(random)) return file_failure(cb);
-    char token[33];
-    for (size_t i = 0; i < sizeof(random); i++) snprintf(token + 2*i, 3, "%02x", random[i]);
-    size_t capacity = strlen(file_directory(cb)) + sizeof(token) + 1;
-    char* path = malloc(capacity);
-    if (!path) return file_failure(cb);
-    snprintf(path, capacity, "%s/%s", file_directory(cb), token);
-    int fd = open(path, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
-    if (fd < 0) { free(path); return file_failure(cb); }
-    f->source_path = path;
-    s->fp = fdopen(fd, "wb");
-    if (!s->fp) { close(fd); return file_failure(cb); }
-    if (fwrite(s->descriptors, 1, s->length, s->fp) != s->length) return file_failure(cb);
-    return file_next(ctx);
+
+    /* A validated path cannot contain a newline or colon. Never expose
+     * the unvalidated padding or other fields of the remote descriptors. */
+    /* Per entry: a delimiter, decimal size, colon and <=259 UTF-16
+     * code units, each expanding to at most three UTF-8 bytes. */
+    char* event = malloc(40 + s->count * 800);
+    if (!event) return file_failure(cb);
+    size_t used = sprintf(event, "offer:%s", f->offer);
+    for (UINT32 i = 0; i < s->count; i++) {
+        const BYTE* raw = s->descriptors + 4 + i * DESCRIPTOR_SIZE + 72;
+        UChar name[260];
+        for (size_t j = 0; j < 260; j++) name[j] = raw[2*j] | (raw[2*j+1] << 8);
+        used += sprintf(event + used, "\n%u:", s->offsets[i+1] - s->offsets[i]);
+        UErrorCode status = U_ZERO_ERROR;
+        int32_t bytes = 0;
+        u_strToUTF8(event + used, 780, &bytes, name, -1, &status);
+        if (U_FAILURE(status)) { free(event); return file_failure(cb); }
+        used += bytes;
+        if (s->descriptors[4 + i * DESCRIPTOR_SIZE + 36] & FILE_ATTRIBUTE_DIRECTORY) event[used++] = '/';
+        event[used] = 0;
+    }
+    file_event(cb, event);
+    free(event);
+    return CHANNEL_RC_OK;
 }
 
-static UINT file_received(CliprdrClientContext* ctx, const CLIPRDR_FILE_CONTENTS_RESPONSE* r) {
+/* Called with message_lock held. A stale click must never request data from
+ * a different Windows clipboard, even if it has the same filenames. */
+static void fetch_offer(guac_rdp_clipboard* cb, const char* command) {
+    file_clipboard* f = cb->files;
+    file_snapshot* s = &f->source;
+    if (strlen(command) < 34 || strncmp(command, f->offer, 32) || command[32] != ':' ||
+            !cb->cliprdr || !f->ready || !s->count || s->fp) {
+        file_event(cb, "unavailable");
+        return;
+    }
+    const char* selection = command + 33;
+    UINT32 index = FILE_COUNT;
+    if (strcmp(selection, "all")) {
+        if (!selection[0] || strlen(selection) > 3 || strspn(selection, "0123456789") != strlen(selection)) return;
+        index = strtoul(selection, NULL, 10);
+        if (index >= s->count) return;
+    }
+    else if (f->source_path) {
+        file_event(cb, strrchr(f->source_path, '/') + 1);
+        return;
+    }
+
+    char token[33];
+    if (!random_file_id(token)) { file_failure(cb); return; }
+    const char* prefix = index == FILE_COUNT ? "" : ".download-";
+    size_t capacity = strlen(file_directory(cb)) + strlen(prefix) + sizeof(token) + 1;
+    char* path = malloc(capacity);
+    if (!path) { file_failure(cb); return; }
+    snprintf(path, capacity, "%s/%s%s", file_directory(cb), prefix, token);
+    int fd = open(path, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
+    if (fd < 0) { free(path); file_failure(cb); return; }
+    if (index == FILE_COUNT) f->source_path = path;
+    else {
+        if (f->download_path) unlink(f->download_path);
+        free(f->download_path);
+        f->download_path = path;
+    }
+    s->fp = fdopen(fd, "wb");
+    if (!s->fp) { close(fd); file_failure(cb); return; }
+    f->selected = index;
+    f->index = index == FILE_COUNT ? 0 : index;
+    f->position = 0;
+    if (index == FILE_COUNT) {
+        if (fwrite(s->descriptors, 1, s->length, s->fp) != s->length) { file_failure(cb); return; }
+    }
+    else {
+        UINT32 entries = 0;
+        for (UINT32 i = index; i < s->count; i++) entries += in_selection(s, index, i);
+        BYTE count[4] = {entries & 255, entries >> 8, 0, 0};
+        if (fwrite(count, 1, 4, s->fp) != 4) { file_failure(cb); return; }
+        for (UINT32 i = index; i < s->count; i++) {
+            if (in_selection(s, index, i) &&
+                    fwrite(s->descriptors + 4 + i * DESCRIPTOR_SIZE, 1, DESCRIPTOR_SIZE, s->fp) != DESCRIPTOR_SIZE) {
+                file_failure(cb);
+                return;
+            }
+        }
+    }
+    file_next(cb->cliprdr);
+}
+
+static UINT receive_range(CliprdrClientContext* ctx, const CLIPRDR_FILE_CONTENTS_RESPONSE* r) {
     guac_rdp_clipboard* cb = ctx->custom;
     file_clipboard* f = cb->files;
     if (!f->source.fp || r->streamId != f->stream_id) return CHANNEL_RC_OK;
@@ -286,7 +418,21 @@ static UINT file_received(CliprdrClientContext* ctx, const CLIPRDR_FILE_CONTENTS
             fwrite(r->requestedData, 1, r->cbRequested, f->source.fp) != r->cbRequested)
         return file_failure(cb);
     f->position += r->cbRequested;
+    if ((f->position >> 22) != ((f->position - r->cbRequested) >> 22)) {
+        char event[80];
+        snprintf(event, sizeof(event), "progress:%s:%u:%u", f->offer, f->index, f->position);
+        file_event(cb, event);
+    }
     return file_next(ctx);
+}
+
+static UINT file_received(CliprdrClientContext* ctx, const CLIPRDR_FILE_CONTENTS_RESPONSE* r) {
+    guac_rdp_clipboard* cb = ctx->custom;
+    guac_rdp_client* rdp = cb->client->data;
+    pthread_mutex_lock(&rdp->message_lock);
+    UINT result = receive_range(ctx, r);
+    pthread_mutex_unlock(&rdp->message_lock);
+    return result;
 }
 
 static int open_snapshot(const char* dir, const char* token, file_snapshot* s) {
@@ -317,8 +463,8 @@ static int open_snapshot(const char* dir, const char* token, file_snapshot* s) {
     s->fp = fdopen(fd, "rb");
     if (!s->fp) { close(fd); return 0; }
     BYTE header[4 + FILE_COUNT * DESCRIPTOR_SIZE];
-    if (fread(header, 1, 4, s->fp) != 4 || header[0] > FILE_COUNT) return 0;
-    UINT32 bytes = header[0] * DESCRIPTOR_SIZE;
+    if (fread(header, 1, 4, s->fp) != 4 || descriptor_count(header) > FILE_COUNT) return 0;
+    UINT32 bytes = descriptor_count(header) * DESCRIPTOR_SIZE;
     return fread(header + 4, 1, bytes, s->fp) == bytes &&
         snapshot_descriptors(s, header, bytes + 4) && st.st_size == s->offsets[s->count];
 }
@@ -360,6 +506,7 @@ static void file_install(guac_rdp_clipboard* cb, const char* token) {
     CLIPRDR_FORMAT_LIST formats = { .common.msgType = CB_FORMAT_LIST, .numFormats = 1, .formats = &format };
     UINT result = cb->cliprdr ? cb->cliprdr->ClientFormatList(cb->cliprdr, &formats) : 1;
     if (result) list_send_failed(f);
+    else take_clipboard_ownership(cb);
     pthread_mutex_unlock(&rdp->message_lock);
     if (result) file_event(cb, "rejected");
 }
@@ -473,10 +620,15 @@ static UINT file_requested(CliprdrClientContext* ctx, const CLIPRDR_FILE_CONTENT
 static int file_token_blob(guac_user* user, guac_stream* stream, void* data, int length) {
     guac_rdp_client* rdp = user->client->data;
     stream->blob_handler = NULL;
-    if (length != 97 || memchr(data, 0, length)) return 0;
+    if (length <= 0 || length > 97 || memchr(data, 0, length)) return 0;
     char token[98];
     memcpy(token, data, length);
     token[length] = 0;
-    file_install(rdp->clipboard, token);
+    if (!strncmp(token, "fetch:", 6)) {
+        pthread_mutex_lock(&rdp->message_lock);
+        fetch_offer(rdp->clipboard, token + 6);
+        pthread_mutex_unlock(&rdp->message_lock);
+    }
+    else if (length == 97) file_install(rdp->clipboard, token);
     return 0;
 }

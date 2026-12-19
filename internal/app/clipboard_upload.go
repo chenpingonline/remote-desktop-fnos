@@ -26,8 +26,9 @@ type clipboardUpload struct {
 }
 
 type localClipboardFile struct {
-	Name string `json:"name"`
-	Size int64  `json:"size"`
+	Name      string `json:"name"`
+	Size      int64  `json:"size"`
+	Directory bool   `json:"directory,omitempty"`
 }
 
 func (a *App) clipboardRoot(uid string) string {
@@ -155,16 +156,23 @@ func appendClipboardChunk(name string, offset int64, chunk []byte) error {
 }
 
 // The native bridge reads a FILEGROUPDESCRIPTORW followed by the files'
-// concatenated contents. The gateway builds the descriptors from basenames.
+// concatenated contents. The gateway builds the descriptors from validated, parent-first relative paths.
 func clipboardSnapshotHeader(files []localClipboardFile) ([]byte, int64) {
-	if len(files) < 1 || len(files) > clipboardFileCount {
+	if len(files) < 1 || len(files) > transferEntries {
 		return nil, 0
 	}
 	header := make([]byte, 4+len(files)*clipboardDescriptorSize)
 	binary.LittleEndian.PutUint32(header, uint32(len(files)))
 	var size int64
+	parents := map[string]bool{}
+	roots := 0
 	for i, file := range files {
-		if !validUploadName(file.Name) || file.Size < 0 || file.Size > clipboardFileBytes-size {
+		parent, leaf := filepath.Split(file.Name)
+		if parent == "" {
+			roots++
+		}
+		if roots > clipboardFileCount || (parent != "" && !parents[strings.TrimSuffix(parent, "/")]) || !validUploadName(leaf) ||
+			len(utf16.Encode([]rune(file.Name))) >= 260 || (file.Directory && file.Size != 0) || file.Size < 0 || file.Size > clipboardFileBytes-size {
 			return nil, 0
 		}
 		for _, previous := range files[:i] {
@@ -172,14 +180,19 @@ func clipboardSnapshotHeader(files []localClipboardFile) ([]byte, int64) {
 				return nil, 0
 			}
 		}
+		parents[file.Name] = file.Directory
 		size += file.Size
 		descriptor := header[4+i*clipboardDescriptorSize:]
 		const fdAttributesAndFileSize = 0x44
 		const fileAttributeNormal = 0x80
 		binary.LittleEndian.PutUint32(descriptor, fdAttributesAndFileSize)
-		binary.LittleEndian.PutUint32(descriptor[36:], fileAttributeNormal)
+		if file.Directory {
+			binary.LittleEndian.PutUint32(descriptor[36:], 0x10)
+		} else {
+			binary.LittleEndian.PutUint32(descriptor[36:], fileAttributeNormal)
+		}
 		binary.LittleEndian.PutUint32(descriptor[68:], uint32(file.Size))
-		for index, code := range utf16.Encode([]rune(file.Name)) {
+		for index, code := range utf16.Encode([]rune(strings.ReplaceAll(file.Name, "/", "\\"))) {
 			binary.LittleEndian.PutUint16(descriptor[72+index*2:], code)
 		}
 	}

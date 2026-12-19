@@ -1,0 +1,84 @@
+--- a/rfb/rfbclient.h
++++ b/rfb/rfbclient.h
+@@ -478,5 +478,10 @@
+ 	 */
+ 	rfbExtDesktopScreen screen;
++        /* Appended to keep existing public field offsets unchanged. */
++        pthread_mutex_t writeMutex;
+ } rfbClient;
++
++rfbBool WriteRFBMessage(rfbClient* client, const char* header, unsigned int size,
++                        const char* body, unsigned int length);
+ 
+ /* cursor.c */
+--- a/libvncclient/vncviewer.c
++++ b/libvncclient/vncviewer.c
+@@ -262,4 +262,8 @@
+   }
+ #endif
++  if (pthread_mutex_init(&client->writeMutex, NULL) != 0) {
++    free(client);
++    return NULL;
++  }
+   initAppData(&client->appData);
+   client->endianTest = 1;
+@@ -533,4 +537,5 @@
+     free(client->raw_buffer);
+ 
++  pthread_mutex_destroy(&client->writeMutex);
+   FreeTLS(client);
+ 
+--- a/libvncclient/sockets.c
++++ b/libvncclient/sockets.c
+@@ -247,6 +247,6 @@
+  */
+ 
+-rfbBool
+-WriteToRFBServer(rfbClient* client, const char *buf, unsigned int n)
++static rfbBool
++writeUnlocked(rfbClient* client, const char *buf, unsigned int n)
+ {
+   fd_set fds;
+@@ -319,4 +319,23 @@
+ }
+ 
++
++/* Serialize complete outbound messages, including partial socket writes.
++ * A slow framebuffer read never takes this lock. */
++rfbBool
++WriteRFBMessage(rfbClient* client, const char* header, unsigned int size,
++                const char* body, unsigned int length)
++{
++  pthread_mutex_lock(&client->writeMutex);
++  rfbBool ok = writeUnlocked(client, header, size)
++      && (!length || writeUnlocked(client, body, length));
++  pthread_mutex_unlock(&client->writeMutex);
++  return ok;
++}
++
++rfbBool
++WriteToRFBServer(rfbClient* client, const char *buf, unsigned int n)
++{
++  return WriteRFBMessage(client, buf, n, NULL, 0);
++}
+ 
+ rfbSocket
+--- a/libvncclient/rfbproto.c
++++ b/libvncclient/rfbproto.c
+@@ -1709,6 +1709,6 @@
+     screen.height = rfbClientSwap16IfLE(height);
+ 
+-    if (!WriteToRFBServer(client, (char *)&sdm, sz_rfbSetDesktopSizeMsg)) return FALSE;
+-    if (!WriteToRFBServer(client, (char *)&screen, sz_rfbExtDesktopScreen)) return FALSE;
++    if (!WriteRFBMessage(client, (char *)&sdm, sz_rfbSetDesktopSizeMsg,
++                         (char *)&screen, sz_rfbExtDesktopScreen)) return FALSE;
+ 
+     client->screen.width = screen.width;
+@@ -1784,6 +1784,5 @@
+   cct.type = rfbClientCutText;
+   cct.length = rfbClientSwap32IfLE(len);
+-  return  (WriteToRFBServer(client, (char *)&cct, sz_rfbClientCutTextMsg) &&
+-	   WriteToRFBServer(client, str, len));
++  return WriteRFBMessage(client, (char *)&cct, sz_rfbClientCutTextMsg, str, len);
+ }
+ 

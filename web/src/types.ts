@@ -33,7 +33,8 @@ export interface Connection {
     security: string;
     clipboard: string;
     fileClipboard?: boolean;
-    fileTransfer?: boolean;
+    diskPath?: string;
+    diskWrite?: boolean;
     rdpDualScreen?: boolean;
     rdpColorDepth?: string;
     rdpGraphics?: string;

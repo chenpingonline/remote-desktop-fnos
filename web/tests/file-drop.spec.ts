@@ -41,40 +41,40 @@ for (const drive of [true, false]) {
     if (drive) await page.getByRole("button", { name: "文件传输", exact: true }).click();
     expect(await drop(page, ".remote-canvas", 1)).toBe(true);
     await expect.poll(() => page.evaluate(() => (window as any).__fileTrace))
-      .toEqual(["upload:WeChatLinux_x86_64.deb", "install", "paste"]);
+      .toEqual(["station:WeChatLinux_x86_64.deb", "install", "paste"]);
     await expect(page.locator(".file-transfer")).toHaveCount(0);
     expect(await page.evaluate(() => (window as any).__transferCalls)).toEqual([]);
   });
 }
 
-test("only the transfer panel queues an ordinary file for the drive", async ({ page }) => {
+test("panel and canvas share the same station without a redirected drive", async ({ page }) => {
   await open(page);
-  await page.getByRole("button", { name: "文件传输", exact: true }).click();
+  const transfer = page.getByRole("button", { name: "文件传输", exact: true });
+  await transfer.click();
   expect(await drop(page, ".file-transfer", 2 ** 31 + 1)).toBe(true);
-  await expect(page.getByText(/无法上传，单个文件或文件夹最多 2 GiB/)).toBeVisible();
-  await expect(page.getByText(/待续传/)).toHaveCount(0);
-  expect(await page.evaluate(() => (window as any).__transferCalls)).toEqual([]);
+  await expect(page.getByRole("alert")).toContainText("单个文件不能超过 2G");
   expect(await drop(page, ".file-transfer", 1)).toBe(true);
-  // The mock loses the first acknowledgment, a recoverable interruption.
-  await page.getByRole("button", { name: "继续", exact: true }).click();
-  await expect(page.getByText(/已上传/)).toBeVisible();
-  expect(await page.evaluate(() => (window as any).__fileTrace)).toEqual([]);
+  await expect(page.locator(".station-file")).toBeVisible();
+  const trace = () => page.evaluate(() => (window as any).__fileTrace);
+  expect(await trace()).toEqual(["station:WeChatLinux_x86_64.deb"]);
+  expect(await drop(page, ".remote-canvas", 1)).toBe(true);
+  await expect.poll(trace).toEqual(["station:WeChatLinux_x86_64.deb", "install", "paste"]);
+  expect(await page.evaluate(() => (window as any).__transferCalls)).toEqual([]);
+  await transfer.click();
+  await expect(page.getByText(/传输盘/)).toHaveCount(0);
+  await expect(page.getByRole("button", {name: "上传文件夹", exact: true})).toBeVisible();
 });
 
-test("a directory on the desktop goes to the transfer drive", async ({ page }) => {
-  await open(page);
+test("dropping an empty directory on the canvas uses the clipboard", async ({ page }) => {
+  await open(page, false);
   expect(await drop(page, ".remote-canvas", 1, true)).toBe(true);
-  await expect(page.locator(".file-transfer").getByText(/已上传/)).toBeVisible();
-  expect(await page.evaluate(() => (window as any).__transferCalls)).toEqual(["manifest:folder", "published"]);
-  expect(await page.evaluate(() => (window as any).__fileTrace)).toEqual([]);
+  await expect.poll(() => page.evaluate(() => (window as any).__fileTrace)).toEqual(["station:folder", "install", "paste"]);
+  expect(await page.evaluate(() => (window as any).__transferCalls)).toEqual([]);
 });
 
 test("station file drag focuses the drop point and reuses the upload", async ({ page }) => {
   await open(page);
-  await page.getByRole("button", { name: "剪贴板", exact: true }).click();
-  await page.getByRole("button", { name: "文件中转站" }).click();
-  expect(await drop(page, ".station", 1, true)).toBe(true);
-  await expect(page.getByRole("alert")).toContainText("只支持普通文件");
+  await page.getByRole("button", { name: "文件传输", exact: true }).click();
   expect(await drop(page, ".station", 1)).toBe(true);
   await expect(page.locator(".station-file")).toBeVisible();
   const trace = () => page.evaluate(() => (window as any).__fileTrace);
@@ -100,13 +100,35 @@ test("station file drag focuses the drop point and reuses the upload", async ({ 
 async function openStation(page: Page, params = "") {
   await page.goto(preview + params);
   await expect(page.getByRole("tab", { selected: true })).toHaveAccessibleName(/已连接/);
-  await page.getByRole("button", { name: "剪贴板", exact: true }).click();
-  await page.getByRole("button", { name: "文件中转站" }).click();
+  await page.getByRole("button", { name: "文件传输", exact: true }).click();
   await drop(page, ".station", 1);
   const file = page.locator(".station-file");
   await expect(file).toBeVisible();
   return file;
 }
+
+test("station drag keeps the file under the pointer, including at viewport edges", async ({ page }) => {
+  const file = await openStation(page);
+  await file.hover();
+  await page.mouse.down();
+  await page.mouse.move(500, 250);
+  const preview = page.locator(".station-preview");
+  const icon = (await preview.locator("svg").boundingBox())!;
+  expect(icon.x + icon.width / 2).toBeCloseTo(500, 0);
+  expect(icon.y + icon.height / 2).toBeCloseTo(250, 0);
+
+  const { width, height } = page.viewportSize()!;
+  for (const [x, y] of [[2, 2], [width - 2, height - 2]]) {
+    await page.mouse.move(x, y);
+    await expect.poll(() => preview.evaluate((element, point) => {
+      const r = element.getBoundingClientRect();
+      return r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight &&
+        r.left <= point.x && point.x <= r.right && r.top <= point.y && point.y <= r.bottom;
+    }, { x, y })).toBe(true);
+  }
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+});
 
 test("cancel, toolbar and panel drops do not send a file or a remote click", async ({ page }) => {
   const file = await openStation(page);
@@ -131,7 +153,7 @@ test("a second click cancels a pending station placement", async ({ page }) => {
   const trace = () => page.evaluate(() => (window as any).__fileTrace);
   await expect.poll(trace).toEqual(["station:WeChatLinux_x86_64.deb", "install"]);
   await desktop.click({ position: { x: 220, y: 160 } });
-  await expect(page.getByRole("button", { name: "剪贴板", exact: true })).toHaveAttribute("title", /重试/);
+  await expect(page.getByRole("button", { name: "文件传输", exact: true })).toHaveAttribute("title", /重试/);
   expect(await trace()).toEqual(["station:WeChatLinux_x86_64.deb", "install"]);
 });
 

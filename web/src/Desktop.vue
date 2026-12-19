@@ -1,21 +1,24 @@
 <script setup lang="ts">
-import { displayTransform, fixedResolution, performanceDisplay, loadWallpaper, saveWallpaper, loadRenderMode, saveRenderMode, renderModeOptions, type RenderMode, loadDisplayScale, saveDisplayScale, resolutionOptions, loadResolutionMode, saveResolutionMode } from "./display";
+import { displayScales, displayTransform, fixedResolution, performanceDisplay, loadWallpaper, saveWallpaper, loadRenderMode, saveRenderMode, renderModeOptions, type RenderMode, loadDisplayScale, saveDisplayScale, qualityPresets, loadResolutionMode, saveResolutionMode } from "./display";
+import SessionResolution from "./components/SessionResolution.vue";
+import DiskMapping from "./components/DiskMapping.vue";
 import FileStation from "./components/FileStation.vue";
 import AppSelect from "./components/AppSelect.vue";
-import { ElPopover } from "element-plus";
 import { ref, computed, onMounted, onBeforeUnmount, watch, useId, nextTick } from "vue";
 import Guacamole from "./vendor/guacamole.js";
 import { bindTouchMouse } from "./touch-mouse";
+import { longPressOptions, longPressAction, chooseLongPress } from "./stores/touch";
 import { sendClipboard, receiveClipboard, copyTextWithEvent } from "./clipboard";
 import { beginFileOffer, clearFileOffer, finishFileOffer, fileClipboardMime, fileOffer } from "./file-clipboard";
+import { useRemoteFiles } from "./remote-files";
 import { hasFiles, localFiles } from "./local-files";
-import { formatFileSize, useFileTransfer } from "./file-transfer";
-import { fileManifest, uploadClipboardFiles } from "./clipboard-upload";
-import { hashFile, droppedTransferEntries, pickTransferDirectory, selectedTransferEntries, useResumableTransfer } from "./resumable-transfer";
+import { formatFileSize } from "./file-transfer";
+import { stationFiles, stationError, uploadToStation } from "./stores/file-station";
+import { droppedTransferEntries, useDownloads, type SourceEntry } from "./resumable-transfer";
 import { createScreenWindows } from "./rdp-screen-windows";
 import type { SessionSettingChanges } from "./stores/app";
 import { api, states, reasons, readCopiedSelection } from "./api";
-import { Maximize, Unplug, Send, Monitor, SlidersHorizontal, X, Settings, Clipboard, ChevronRight, CircleHelp, Keyboard, FolderUp, LoaderCircle, Check } from "lucide-vue-next";
+import { Maximize, Unplug, Send, Monitor, SlidersHorizontal, X, Settings, Clipboard, ChevronRight, CircleHelp, Keyboard, Folder, LoaderCircle, Check } from "lucide-vue-next";
 const props = defineProps<{
     sessionId: string;
     name: string;
@@ -25,7 +28,8 @@ const props = defineProps<{
     clipboard: boolean;
     vncClipboardEncoding?: string;
     fileClipboard?: boolean;
-    fileTransfer?: boolean;
+    diskPath?: string;
+    diskWrite?: boolean;
     rdpDualScreen?: boolean;
     rdpColorDepth?: string;
     rdpGraphics?: string;
@@ -33,6 +37,7 @@ const props = defineProps<{
     vncCompression?: number | null;
     vncQuality?: number | null;
     toolbarTarget?: string;
+    toolbarPinned?: boolean;
     active?: boolean;
     renderMode?: RenderMode;
     initialResolutionMode?: string;
@@ -42,6 +47,9 @@ const props = defineProps<{
 const textEnabled = ref(props.clipboard);
 const initialEncoding = props.vncClipboardEncoding || "UTF-8";
 const clipboardEncoding = ref(initialEncoding);
+const diskPath = ref(props.diskPath || "");
+const diskWrite = ref(!!props.diskWrite);
+const diskUnavailable = ref(false);
 const filesEnabled = ref(!!props.fileClipboard);
 const dualScreen = ref(!!props.rdpDualScreen);
 const initialVNCQuality = String(props.vncQuality ?? "auto");
@@ -55,16 +63,17 @@ const frameRateLimit = ref(initialFrameRateLimit);
 const frameRatePending = computed(() => frameRateLimit.value !== initialFrameRateLimit);
 const frameRateOptions = [
   { value: "0", label: "自动" },
-  ...[15, 30, 60].map(fps => ({ value: String(fps), label: `${fps} 帧/秒` })),
+  ...[15, 30, 60, 120].map(fps => ({ value: String(fps), label: `${fps} 帧/秒` })),
+  { value: "-1", label: "不限制" },
 ];
 const colorDepthOptions = [
   { value: "", label: "自动" },
-  { value: "32", label: "32 位" },
-  { value: "16", label: "16 位 · 降低色深" },
+  { value: "32", label: "标准" },
+  { value: "16", label: "精简" },
 ];
 const graphicsOptions = [
-  { value: "", label: "跟随画质模式" },
-  { value: "off", label: "关闭 GFX" },
+  { value: "", label: "自动（优先 GFX）" },
+  { value: "off", label: "兼容模式" },
 ];
 const advancedQualityChanged = computed(() => vncQuality.value !== initialVNCQuality
   || vncCompression.value !== initialVNCCompression || colorDepth.value !== (props.rdpColorDepth ?? "")
@@ -84,6 +93,8 @@ const settingChanges = computed<SessionSettingChanges>(() => ({
     ? { vncQuality: vncQuality.value === "auto" ? null : Number(vncQuality.value) } : {}),
   ...(props.protocol === "vnc" && clipboardEncoding.value !== initialEncoding ? { vncClipboardEncoding: clipboardEncoding.value } : {}),
   ...(textEnabled.value !== props.clipboard ? { clipboard: textEnabled.value ? "text" as const : "disabled" as const } : {}),
+  ...(props.protocol === "rdp" && (diskPath.value !== (props.diskPath || "") || diskWrite.value !== !!props.diskWrite)
+    ? { diskPath: diskPath.value, diskWrite: diskWrite.value } : {}),
   ...(props.protocol === "rdp" && filesEnabled.value !== !!props.fileClipboard ? { fileClipboard: filesEnabled.value } : {}),
 }));
 const connectionSettingsPending = computed(() => Object.keys(settingChanges.value).length > 0);
@@ -92,34 +103,48 @@ const clipboardPending = computed(() => ["clipboard", "fileClipboard", "vncClipb
 const initialWallpaper = props.wallpaper ?? loadWallpaper();
 const wallpaper = ref(initialWallpaper);
 const wallpaperPending = computed(() => props.protocol === "rdp" && wallpaper.value !== initialWallpaper);
-const initialRenderMode = props.renderMode || loadRenderMode(props.protocol);
+const initialRenderMode = props.renderMode || loadRenderMode(props.protocol, props.connectionId);
 const renderMode = ref<string>(initialRenderMode);
+const compatibilityRequired = computed(() => colorDepth.value === "16" || renderMode.value === "clear");
 const renderModePending = computed(() => renderMode.value !== initialRenderMode);
-function changeRenderMode() { saveRenderMode(props.protocol, renderMode.value); }
+function changeRenderMode() { saveRenderMode(props.protocol, renderMode.value, props.connectionId); }
 function applySettings(extra?: SessionSettingChanges) {
   // Save all selections together so one reconnect applies the current panel.
-  saveRenderMode(props.protocol, renderMode.value);
+  saveRenderMode(props.protocol, renderMode.value, props.connectionId);
   if (props.protocol === "rdp") saveDisplayScale(props.protocol, Number(displayScale.value));
   if (props.protocol === "rdp") saveWallpaper(wallpaper.value);
   const changes = { ...settingChanges.value, ...extra };
-  emit("reconnect", wallpaper.value, Object.keys(changes).length ? changes : undefined, resolutionMode.value);
+  if (resolutionPending.value) saveResolutionMode(props.protocol, targetResolution.value, props.connectionId);
+  emit("reconnect", wallpaper.value, Object.keys(changes).length ? changes : undefined, targetResolution.value);
 }
-const resolutionMode = ref(props.initialResolutionMode ?? loadResolutionMode(props.protocol));
-const resolutionChoice = ref(resolutionOptions.some(option => option.value === resolutionMode.value) ? resolutionMode.value : "custom");
-const initialSize = fixedResolution(resolutionMode.value);
-const customWidth = ref(String(initialSize?.width ?? 1920));
-const customHeight = ref(String(initialSize?.height ?? 1080));
-const customMode = computed(() => customWidth.value + "x" + customHeight.value);
-const customValid = computed(() => !!fixedResolution(customMode.value));
-const displayResolutionOptions = [...resolutionOptions, { value: "custom", label: "自定义…" }];
+const resolutionMode = ref(props.initialResolutionMode ?? loadResolutionMode(props.protocol, props.connectionId));
+// Presets are applied together on reconnect. Keep the live viewport unchanged in the meantime.
+const showPresets = computed(() => props.protocol === "rdp" && !dualScreen.value);
+const presetResolution = ref<string>();
+const targetResolution = computed(() => showPresets.value ? presetResolution.value ?? resolutionMode.value : resolutionMode.value);
+const resolutionPending = computed(() => targetResolution.value !== resolutionMode.value);
+const editingQuality = ref(false);
+const activePreset = computed(() => editingQuality.value ? undefined : qualityPresets.find(preset =>
+  preset.resolution === targetResolution.value && preset.fps === frameRateLimit.value && preset.renderMode === renderMode.value));
+const presetOptions = [
+  ...qualityPresets.map(preset => ({
+    value: preset.id,
+    label: preset.id === "auto" ? "自动 · 推荐" : `${preset.label} · ${preset.format}`,
+  })),
+  { value: "custom", label: "自定义" },
+];
+function choosePreset(id: string) {
+  const preset = qualityPresets.find(option => option.id === id);
+  editingQuality.value = id === "custom";
+  if (!preset) return;
+  presetResolution.value = preset.resolution;
+  frameRateLimit.value = preset.fps;
+  renderMode.value = preset.renderMode;
+}
 function chooseResolution(value: string) {
-  if (value === "custom") return;
+  presetResolution.value = undefined;
   resolutionMode.value = value;
   changeResolutionMode();
-}
-function applyCustomResolution() {
-  if (props.rdpDualScreen || !customValid.value) return;
-  chooseResolution(customMode.value);
 }
 const remoteResolution = ref({ width: 0, height: 0 });
 const dualScreenReady = computed(() => !!props.rdpDualScreen && remoteResolution.value.width === 3840
@@ -147,7 +172,7 @@ watch(screenView, () => {
   fit();
 });
 function changeResolutionMode() {
-  saveResolutionMode(props.protocol, resolutionMode.value);
+  saveResolutionMode(props.protocol, resolutionMode.value, props.connectionId);
   manualResize = fixedResolution(resolutionMode.value);
   queuedSize = undefined;
   clearTimeout(resizeRetry);
@@ -157,8 +182,22 @@ const initialContentScale = loadDisplayScale(props.protocol);
 const displayScale = ref(String(initialContentScale));
 const scalePending = computed(() => Number(displayScale.value) !== initialContentScale);
 const resizeInfo = ref("");
-const reconnectPending = computed(() => connectionSettingsPending.value || wallpaperPending.value || renderModePending.value || (props.protocol === "rdp" && scalePending.value) || resizeInfo.value.includes("未确认"));
-const pendingLabels = computed(() => [dualScreen.value !== !!props.rdpDualScreen ? "屏幕布局" : "", advancedQualityChanged.value ? "高级画质" : "", frameRatePending.value ? "帧率上限" : "", clipboardPending.value ? "剪贴板" : "", wallpaperPending.value ? "桌面壁纸" : "", renderModePending.value ? "画质模式" : "", props.protocol === "rdp" && scalePending.value ? "内容大小" : "", resizeInfo.value.includes("未确认") ? "分辨率" : ""].filter(Boolean).join("、"));
+const pendingLabels = computed(() => {
+  const presetPending = showPresets.value && activePreset.value && (resolutionPending.value || frameRatePending.value || renderModePending.value);
+  return [
+    dualScreen.value !== !!props.rdpDualScreen && "屏幕布局",
+    presetPending && "画质预设",
+    advancedQualityChanged.value && "高级画质",
+    !presetPending && frameRatePending.value && "帧率上限",
+    clipboardPending.value && "剪贴板",
+    "diskPath" in settingChanges.value && "磁盘映射",
+    wallpaperPending.value && "桌面壁纸",
+    !presetPending && renderModePending.value && "画质模式",
+    props.protocol === "rdp" && scalePending.value && "内容大小",
+    ((!presetPending && resolutionPending.value) || resizeInfo.value.includes("未确认")) && "分辨率",
+  ].filter(Boolean).join("、");
+});
+const reconnectPending = computed(() => connectionSettingsPending.value || !!pendingLabels.value);
 function changeDisplayScale() {
   saveDisplayScale(props.protocol, Number(displayScale.value));
 }
@@ -176,6 +215,7 @@ const pasteModifier=ref(loadPasteModifier());
 function savePasteModifier(){try{localStorage.setItem(pasteStorageKey,pasteModifier.value)}catch{}}
 function remotePasteKey(){return props.protocol==='vnc' && pasteModifier.value==='command' ? 0xffe7 : 0xffe3;}
 
+const longPressId = useId();
 const modifierStorageKey = `remote-desktop.keyboard-mapping.${props.protocol}`;
 function savedModifierMode() {
   try {
@@ -218,28 +258,89 @@ function changeModifierMode() {
 }
 const toolsOpen = ref(false), tools = ref<HTMLElement>(), settingsOpen = ref(false), settingsButton = ref<HTMLButtonElement>();
 const settingsPanel = ref<HTMLElement>();
+const settingsTabs = [
+  { id: "common", label: "显示" },
+  { id: "quality", label: "画质" },
+  ...(props.protocol === "rdp" ? [{ id: "disk", label: "磁盘映射" } as const] : []),
+  { id: "input", label: "操控" },
+] as const;
+const settingsTab = ref<typeof settingsTabs[number]["id"]>("common");
+const scaleOptions = displayScales.map(value => ({ value: String(value), label: Math.round(value * 100) + "%" }));
+const status = ref("连接中");
 const measureDisplay = ref(false);
-const displayRate = ref<{ updates: number; download: number }>();
-let displayBytes = 0;
-let displayUpdates = 0;
+const keyboardPasteHelp = ref(false);
+watch([settingsOpen, settingsTab], () => { keyboardPasteHelp.value = false; });
+watch(settingsTab, () => { measureDisplay.value = false; });
+const displayRate = ref<{ fps: number; download: number; latency?: number }>();
+const drawingOps = new Set(["img", "png", "jpeg", "webp", "copy", "cfill", "transfer", "lfill", "video"]);
+let sampleId = 0;
+let measurements: {
+  receive: (opcode: string, args: string[]) => void;
+  flush: () => void;
+} | undefined;
 function toggleDisplayMeasurements(event: Event) {
-  measureDisplay.value = (event.target as HTMLDetailsElement).open;
+  const details = event.currentTarget as HTMLDetailsElement;
+  measureDisplay.value = details.open;
+  if (details.open) nextTick(() => details.scrollIntoView({ block: "nearest" }));
 }
-watch([settingsOpen, measureDisplay], ([open, measure], _previous, onCleanup) => {
+watch([settingsOpen, measureDisplay, status], ([open, measure, state], _previous, onCleanup) => {
   displayRate.value = undefined;
-  if (!open || !measure) return;
-  displayBytes = displayUpdates = 0;
+  if (!open || !measure || state !== "已连接") return;
   let previous = performance.now();
+  let bytes = 0, frames = 0, repaint = 0;
+  let dirty = false;
+  let latency: number | undefined;
+  let pending: { id: string; sent: number } | undefined;
+  const encoder = new TextEncoder();
+  function probe() {
+    if (pending && performance.now() - pending.sent < 5000) return;
+    pending = { id: String(++sampleId), sent: performance.now() };
+    tunnel.sendMessage("latency", pending.id);
+  }
+  const meter = {
+    receive(opcode: string, args: string[]) {
+      if (opcode === "latency") {
+        if (pending && args[0] === pending.id) {
+          latency = Math.round(performance.now() - pending.sent);
+          pending = undefined;
+        }
+        return;
+      }
+      // Count the Guacamole payload without WebSocket framing. Image blobs are ASCII.
+      bytes += opcode.length + String(opcode.length).length + 2;
+      for (const arg of args) {
+        const ascii = opcode === "blob" || /^[\x00-\x7f]*$/.test(arg);
+        bytes += ascii ? arg.length : encoder.encode(arg).length;
+        bytes += String(ascii ? arg.length : Array.from(arg).length).length + 2;
+      }
+      if (drawingOps.has(opcode)) dirty = true;
+    },
+    flush() {
+      if (!dirty) return;
+      dirty = false;
+      // Count completed draws once per browser repaint, ignoring empty syncs.
+      client.getDisplay().flush(() => {
+        if (measurements !== meter || repaint) return;
+        repaint = requestAnimationFrame(() => { frames++; repaint = 0; });
+      });
+    },
+  };
+  measurements = meter;
+  probe();
   const interval = setInterval(() => {
     const now = performance.now();
     const seconds = (now - previous) / 1000;
-    if (status.value === "已连接") {
-      displayRate.value = { updates: Math.round(displayUpdates / seconds), download: displayBytes * 8 / seconds / 1000000 };
-    } else displayRate.value = undefined;
-    displayBytes = displayUpdates = 0;
+    displayRate.value = { fps: Math.round(frames / seconds), download: bytes * 8 / seconds / 1000000, latency };
     previous = now;
+    bytes = frames = 0;
+    latency = undefined;
+    probe();
   }, 1000);
-  onCleanup(() => clearInterval(interval));
+  onCleanup(() => {
+    measurements = undefined;
+    cancelAnimationFrame(repaint);
+    clearInterval(interval);
+  });
 });
 const settingsMaxHeight = ref<string>();
 function updateSettingsBounds() {
@@ -254,24 +355,38 @@ watch(() => props.active, (active) => {
   else if (props.fileClipboard && fileOffer()) nextTick(() => canvas.value?.focus({ preventScroll: true }));
 });
 const contentLabelId = useId();
+const displayId = useId();
 const clipboardId = useId();
-const stationOpen = ref(!props.clipboard);
+const transferTabs = [
+  { id: "upload", label: "上传文件" },
+  { id: "download", label: "下载文件" },
+] as const;
+type TransferTab = typeof transferTabs[number]["id"];
+const transferTab = ref<TransferTab>("upload");
+function navigatePanelTabs(event: KeyboardEvent) {
+  const tabs = Array.from((event.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+  const index = tabs.findIndex(tab => tab.getAttribute("aria-selected") === "true");
+  const last = tabs.length - 1;
+  const positions = { ArrowLeft: index ? index - 1 : last, ArrowRight: index === last ? 0 : index + 1, Home: 0, End: last };
+  if (!Object.hasOwn(positions, event.key)) return;
+  event.preventDefault();
+  const next = positions[event.key as keyof typeof positions];
+  tabs[next].click();
+  tabs[next].focus();
+}
 const clipboardButton = ref<HTMLButtonElement>();
 const transferOpen = ref(false);
 const transferButton = ref<HTMLButtonElement>();
 const transferHeading = ref<HTMLElement>();
-const transferInput = ref<HTMLInputElement>();
-const folderInput = ref<HTMLInputElement>();
-const resumable = ref(false);
-const advancedTransfer = useResumableTransfer(() => props.connectionId, () => props.sessionId);
-const { uploads: stagedUploads, received: stagedDownloads, folders: downloadFolders, notice: stagedNotice,
-  canSaveFolder, folderSaving, folderProgress } = advancedTransfer;
-watch([transferOpen, resumable], ([open, enabled]) => {
-  if (open && enabled) void advancedTransfer.refresh();
+const downloads = useDownloads(() => props.connectionId);
+const { received: stagedDownloads, notice: stagedNotice, canSaveFolder, folderSaving, folderProgress } = downloads;
+watch(transferOpen, open => {
+  if (open && props.fileClipboard) void downloads.refresh();
 });
 const transferId = useId();
-const { rows: transferRows, notice: transferNotice, uploadAvailable, enqueue, receive, save, disconnect: disconnectTransfer } = useFileTransfer();
-function openTransfer() {
+function openTransfer(tab?: TransferTab) {
+  transferTab.value = tab ?? (readyLocalFiles.value || fileWarning.value ? "upload"
+    : readyDownloads.value || copyNotice.value ? "download" : transferTab.value);
   showTools();
   settingsOpen.value = clipboardOpen.value = false;
   transferOpen.value = true;
@@ -282,73 +397,68 @@ function closeTransfer() {
   showTools();
   transferButton.value?.focus();
 }
-function uploadSelected(files: FileList | File[]) {
-  if (!props.fileTransfer || !connected || !client || !uploadAvailable.value) return;
-  const selected = Array.from(files);
-  if (resumable.value) advancedTransfer.enqueue(selectedTransferEntries(selected));
-  else void enqueue(client, selected);
-}
-async function selectTransferFolder() {
-  try {
-    const entries = await pickTransferDirectory();
-    if (entries) advancedTransfer.enqueue(entries);
-    else folderInput.value?.click();
-  } catch (error) {
-    if ((error as DOMException).name !== "AbortError") stagedNotice.value = (error as Error).message;
-  }
-}
-function selectTransferFiles(event: Event) {
-  const input = event.target as HTMLInputElement;
-  if (input.files) uploadSelected(input.files);
-  input.value = "";
-}
 function allowFileDrop(event: DragEvent, onDesktop = false) {
   if (props.protocol !== "rdp" || !event.dataTransfer || !hasFiles(event.dataTransfer)) return;
   event.preventDefault();
-  const enabled = (onDesktop && props.fileClipboard) || (props.fileTransfer && uploadAvailable.value);
+  const enabled = (onDesktop || transferTab.value === "upload")
+    && props.fileClipboard;
   event.dataTransfer.dropEffect = enabled && connected ? "copy" : "none";
 }
 
-const readyDownloads = computed(() => resumable.value ? stagedDownloads.value.length
-  : transferRows.value.filter(row => row.state === "可下载").length);
+const remoteFiles = useRemoteFiles(() => props.sessionId,
+  (command, fail) => sendClipboard(client.createClipboardStream(fileClipboardMime), command, fail));
+const { files: copiedFiles, busy: readingFile, progress: readProgress, notice: copyNotice } = remoteFiles;
+const unstagedFiles = computed(() => copiedFiles.value.filter(file =>
+  !file.staged || !stagedDownloads.value.some(item => item.id === file.staged)));
+const readyDownloads = computed(() => unstagedFiles.value.length);
+async function stageCopied(index: number) {
+  const item = await remoteFiles.download(index);
+  if (!item || closed) return;
+  void downloads.refresh();
+  return item;
+}
+async function downloadCopied(index: number) {
+  const item = await stageCopied(index);
+  if (!item) return;
+  const link = document.createElement("a");
+  link.href = downloads.downloadURL(item);
+  link.download = item.path;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+}
 
+function sessionVisible() { return props.active !== false; }
 async function dropFiles(event: DragEvent, onDesktop = false) {
   const data = event.dataTransfer;
   if (props.protocol !== "rdp" || !data || !hasFiles(data)) return;
   event.preventDefault();
-  if (!connected || closed || props.active === false) return;
+  if (!connected || closed || props.active === false || (!onDesktop && transferTab.value !== "upload")) return;
   const { files, entries, hasDirectory } = localFiles(data);
-  if (onDesktop && props.fileClipboard && !hasDirectory) {
-    // Paste into the focused Windows view without clicking the item under the pointer.
-    clipboardOpen.value = transferOpen.value = false;
-    closeTools();
-    canvas.value?.focus({ preventScroll: true });
-    release();
-    pasteOrdinaryFiles(files);
-    return;
-  }
-
-  openTransfer();
-  if (!props.fileTransfer) return;
-  if (!hasDirectory) {
-    if (files.length) uploadSelected(files);
-    else (resumable.value ? stagedNotice : transferNotice).value = "浏览器未提供文件内容，请使用上传文件";
-    return;
-  }
-  if (!resumable.value) {
-    transferNotice.value = "文件夹请压缩后上传";
-    return;
-  }
+  if (!props.fileClipboard) { openTransfer("upload"); return; }
   try {
-    advancedTransfer.enqueue(await droppedTransferEntries(entries));
-  } catch (error) { stagedNotice.value = (error as Error).message; }
+    const batch = hasDirectory ? await droppedTransferEntries(entries) : files;
+    if (closed || !connected || !sessionVisible()) return;
+    if (!batch.length) { setFileInfo("浏览器未提供文件内容，请使用上传文件", true); return; }
+    if (onDesktop) {
+      clipboardOpen.value = transferOpen.value = false;
+      closeTools();
+      canvas.value?.focus({ preventScroll: true });
+      release();
+      void pasteLocalFiles(batch);
+    } else {
+      setFileInfo("");
+      openTransfer("upload");
+      void uploadToStation(batch);
+    }
+  } catch (error) { stationError.value = (error as Error).message; openTransfer("upload"); }
 }
 function toggleSettings() { showTools(); settingsOpen.value = !settingsOpen.value; if (settingsOpen.value) clipboardOpen.value = transferOpen.value = false; }
 function toggleClipboard() {
   if (clipboardOpen.value) { closeClipboard(); return; }
   settingsOpen.value = transferOpen.value = false;
   clipboardOpen.value = true;
-  nextTick(() => panel.value?.querySelector<HTMLElement>(stationOpen.value ? ".station .upload" : ".clipboard textarea")?.focus());
+  nextTick(() => panel.value?.querySelector<HTMLElement>(".clipboard textarea")?.focus());
 }
 function closeClipboard() {
   clipboardOpen.value = false;
@@ -448,12 +558,30 @@ const surface = ref<HTMLElement>();
 let renderedScale = { x: 1, y: 1 };
 const canvas = ref<HTMLElement>(),
   panel = ref<HTMLElement>(),
-  status = ref("连接中"),
   error = ref(""),
   text = ref(""),
   zoom = ref("fit"),
   clipboardOpen = ref(false),
-  initialClipboardInfo = (props.fileClipboard ? "已启用文件剪贴板" : "已启用文字双向同步");
+  initialClipboardInfo = "已启用文字双向同步";
+const autoResolution = computed(() => props.protocol === "rdp" && !props.rdpDualScreen && targetResolution.value === "auto");
+const zoomOptions = computed(() => [
+  { value: "fit", label: "适应窗口（保持比例）" },
+  ...(autoResolution.value ? [] : [
+    { value: "fill", label: "铺满窗口（拉伸）" },
+    { value: "1", label: "像素原始尺寸" },
+  ]),
+  { value: "1.25", label: "放大 125%" },
+  { value: "1.5", label: "放大 150%" },
+  { value: "2", label: "放大 200%" },
+  { value: "0.75", label: "缩小 75%" },
+  { value: "0.5", label: "缩小 50%" },
+]);
+watch(zoomOptions, (options) => {
+  if (!options.some(option => option.value === zoom.value)) {
+    zoom.value = "fit";
+    nextTick(fit);
+  }
+});
 const clipboardInfo = ref(initialClipboardInfo);
 const clipboardAttention = ref(false);
 const remoteClipboardTimedOut = ref(false);
@@ -481,7 +609,7 @@ function openMobileKeyboard() {
   const field = mobileKeyboardInput.value;
   if (!field || status.value !== "已连接" || props.active === false) return;
   settingsOpen.value = false;
-  clipboardOpen.value = false;
+  clipboardOpen.value = transferOpen.value = false;
   // A trusted button press can reopen the keyboard even if the browser kept focus.
   if (document.activeElement === field) field.blur();
   field.readOnly = false;
@@ -582,6 +710,7 @@ let client: any,
   resizeRetry: ReturnType<typeof setTimeout> | undefined,
   requestedSize: Resolution | undefined,
   resizeSentAt = 0,
+  lastToolbarPinned = props.toolbarPinned,
   queuedSize: Resolution | undefined,
   manualResize: Resolution | undefined;
 watch([status, error], () => {
@@ -708,9 +837,11 @@ function requestRemoteSize() {
     resizeInfo.value = "";
     return;
   }
-  // Coalesce rapid selections and wait between acknowledged display updates.
-  if (Date.now() - resizeSentAt < 1000) {
-    resizeRetry = setTimeout(requestRemoteSize, 1000 - (Date.now() - resizeSentAt));
+  // Guacamole defers display updates within 500 ms. Keep manual selections spaced out.
+  const interval = resolutionMode.value === "auto" ? 550 : 1000;
+  const remaining = interval - (Date.now() - resizeSentAt);
+  if (remaining > 0) {
+    resizeRetry = setTimeout(requestRemoteSize, remaining);
     return;
   }
   queuedSize = undefined;
@@ -720,23 +851,30 @@ function requestRemoteSize() {
   client.sendSize(size.width, size.height);
   resizeRetry = setTimeout(requestRemoteSize, 500);
 }
+function queueViewportSize() {
+  if (closed || !connected) return;
+  const size = viewportSize();
+  if (!size) return;
+  queuedSize = performanceDisplay(size.width, size.height, initialContentScale, resolutionMode.value, initialRenderMode);
+  requestRemoteSize();
+}
 function updateViewport() {
   cancelKeyboardRestore();
   nextTick(updateSettingsBounds);
   if (panel.value?.clientWidth && panel.value.clientHeight) panelSize.value = { width: panel.value.clientWidth, height: panel.value.clientHeight };
   fit();
+  const pinChanged = lastToolbarPinned !== props.toolbarPinned;
+  lastToolbarPinned = props.toolbarPinned;
   clearTimeout(resizeTimer);
   if (closed || !connected || props.protocol !== "rdp" || props.rdpDualScreen) {
     clearTimeout(resizeRetry);
     return;
   }
-  resizeTimer = setTimeout(() => {
-    if (closed || !connected) return;
-    const size = viewportSize();
-    if (!size) return;
-    queuedSize = performanceDisplay(size.width, size.height, initialContentScale, resolutionMode.value, initialRenderMode);
-    requestRemoteSize();
-  }, 600);
+  // ResizeObserver sees the finished layout on pin/unpin. Only window drags need settling.
+  const auto = resolutionMode.value === "auto";
+  if (auto) queuedSize = undefined;
+  if (auto && pinChanged) queueViewportSize();
+  else resizeTimer = setTimeout(queueViewportSize, auto && firstFrame ? 200 : 600);
 }
 async function disconnect() {
   closed = true;
@@ -816,7 +954,11 @@ function leaveWorkspace() {
 let installWait: { token: string; finish: (ok: boolean) => void } | undefined;
 let pastePending = false;
 const localFilePastePending = ref(false);
-const readyLocalFiles = ref<{ token: string; count: number; manifest: string; digest: string }>();
+const readyLocalFiles = ref<{ token: string; count: number }>();
+watch(stationFiles, items => {
+  if (readyLocalFiles.value && !items.some(item => item.token === readyLocalFiles.value?.token))
+    readyLocalFiles.value = undefined;
+});
 const filePasteProgress = ref<number | "preparing" | "sent">();
 const filePasteProgressLabel = computed(() => {
   const progress = filePasteProgress.value;
@@ -825,9 +967,18 @@ const filePasteProgressLabel = computed(() => {
   if (progress === "sent") return "已向 Windows 发送文件粘贴";
   return "";
 });
-const clipboardToolbarInfo = computed(() => filePasteProgressLabel.value || (readyLocalFiles.value
+const fileFeedback = ref("");
+const fileWarning = ref("");
+function setFileInfo(message: string, attention = false) {
+  fileFeedback.value = message;
+  fileWarning.value = attention ? message : "";
+}
+watch(stationError, (message, previous) => {
+  if (!message && previous && fileWarning.value === previous) setFileInfo("");
+});
+const transferToolbarInfo = computed(() => filePasteProgressLabel.value || fileWarning.value || (readyLocalFiles.value
   ? readyLocalFiles.value.count + " 个文件已传完，待粘贴"
-  : clipboardInfo.value));
+  : readyDownloads.value ? readyDownloads.value + " 个文件可下载" : fileFeedback.value));
 let filePasteFeedbackTimer: ReturnType<typeof setTimeout> | undefined;
 function showFilePasteProgress(progress?: typeof filePasteProgress.value) {
   clearTimeout(filePasteFeedbackTimer);
@@ -840,6 +991,8 @@ let localFileDestination = 0;
 let localFileConnection = 0;
 let pasteGeneration = 0;
 function stopFiles() {
+  remoteFiles.reset();
+  setFileInfo("");
   showFilePasteProgress();
   ++localFileConnection;
   readyLocalFiles.value = undefined;
@@ -848,23 +1001,32 @@ function stopFiles() {
 }
 function fileMessage(message: string) {
   if (closed || !connected) return;
-  const offer = fileOffer();
   if (message === "pending") {
+    remoteFiles.reset();
     if (!document.hasFocus() || (props.active === false && Date.now() - copyGestureAt > 3000)) return;
     invalidateLocalFileDestination();
     beginFileOffer(props.sessionId);
     ++clipboardRevision;
     lastRemoteText = undefined;
-    setClipboardInfo("正在从远端读取文件");
-  } else if (/^[a-f0-9]{32}$/.test(message) && offer?.source === props.sessionId) {
-    finishFileOffer(props.sessionId, props.sessionId + "/" + message);
-    setClipboardInfo("文件已就绪，可切换到目标会话粘贴");
+    setFileInfo("正在读取文件列表");
+  } else if (message.startsWith("offer:")) {
+    const read = remoteFiles.announce(message);
+    if (!read) {
+      clearFileOffer(props.sessionId);
+      remoteFiles.reset("无法读取文件列表，请重新复制。");
+      return;
+    }
+    finishFileOffer(props.sessionId, read);
+    setFileInfo("可在文件传输面板下载，或切换到其他桌面粘贴");
   } else if (message === "failed" || message === "clear") {
     clearFileOffer(props.sessionId);
-    if (message === "failed") setClipboardInfo("文件复制失败；每次最多 64 个普通文件、合计 2 GiB", true);
+    const error = readingFile.value !== undefined ? "传输中断，请重新复制文件。"
+      : message === "failed" ? "请检查文件路径和大小，每批最多 512 项、合计 2 GiB。" : "";
+    remoteFiles.reset(error);
+    setFileInfo(error, !!error);
   } else if (message === "rejected" || message === "installed:" + installWait?.token) {
     installWait?.finish(message !== "rejected");
-  }
+  } else remoteFiles.receive(message);
 }
 function installFileClipboard(token: string): Promise<boolean> {
   return new Promise(resolve => {
@@ -896,20 +1058,14 @@ async function sendUploadedFiles(token: string, targetActive: () => boolean) {
     throw new Error("Windows 未接受文件剪贴板，请检查 RDP 剪贴板重定向设置");
   release();
   special([remotePasteKey(), 0x76]);
-  setClipboardInfo("已向 Windows 发送文件粘贴");
+  setFileInfo("已向 Windows 发送文件粘贴");
   showFilePasteProgress("sent");
   return true;
 }
 
-async function pasteLocalFiles(files: File[]) {
+async function pasteLocalFiles(files: File[] | SourceEntry[]) {
   if (pastePending) {
-    setClipboardInfo("正在处理上一批待粘贴文件", true);
-    return;
-  }
-  const manifest = JSON.stringify(fileManifest(files));
-  const batch = readyLocalFiles.value;
-  if (batch && batch.manifest !== manifest) {
-    setClipboardInfo("请先粘贴或移除上一批已传文件", true);
+    setFileInfo("正在处理上一批待粘贴文件", true);
     return;
   }
   pastePending = true;
@@ -920,24 +1076,21 @@ async function pasteLocalFiles(files: File[]) {
   const sessionActive = () => connection === localFileConnection && connected && !closed;
   const targetActive = () => sessionActive() && destination === localFileDestination && canvasActive();
   try {
-    if (batch) {
-      showFilePasteProgress("preparing");
-      if (await hashFile(new Blob(files)) !== batch.digest)
-        throw new Error("文件内容不同，请先粘贴或移除上一批已传文件");
-    } else {
-      setClipboardInfo("正在传输 " + files.length + " 个文件");
-      showFilePasteProgress(0);
-      const route = "/sessions/" + encodeURIComponent(props.sessionId) + "/clipboard-files";
-      const upload = await uploadClipboardFiles(route, files, showFilePasteProgress, sessionActive, true);
-      if (!upload || !sessionActive()) return;
-      readyLocalFiles.value = { ...upload, count: files.length, manifest };
+    const count = new Set(files.map(file => ("path" in file ? file.path : file.webkitRelativePath || file.name).split("/")[0])).size;
+    setFileInfo("正在传输 " + count + " 项");
+    const token = await uploadToStation(files, value => {
+      if (sessionActive()) showFilePasteProgress(value);
+    });
+    if (!sessionActive()) return;
+    if (!token) {
+      setFileInfo(stationError.value || "上传失败，请重试", true);
+      return;
     }
-    const current = readyLocalFiles.value;
-    if (!current || !sessionActive()) return;
-    if (await sendUploadedFiles(current.token, targetActive)) readyLocalFiles.value = undefined;
-    else if (sessionActive()) setClipboardInfo("文件已传完，请选好位置后粘贴");
+    readyLocalFiles.value = { token, count };
+    if (await sendUploadedFiles(token, targetActive)) readyLocalFiles.value = undefined;
+    else if (sessionActive()) setFileInfo("文件已传完，请选好位置后粘贴");
   } catch (error) {
-    if (sessionActive()) setClipboardInfo((error as Error).message || "文件粘贴失败", true);
+    if (sessionActive()) setFileInfo((error as Error).message || "文件粘贴失败", true);
   } finally {
     finishFilePaste();
   }
@@ -978,7 +1131,7 @@ async function pasteReadyLocalFiles(stationToken?: string, point?: { x: number; 
   stationDropPending = !!point;
   pastePending = true;
   localFilePastePending.value = true;
-  clipboardOpen.value = false;
+  clipboardOpen.value = transferOpen.value = false;
   canvas.value?.focus({ preventScroll: true });
   prepareFilePaste();
   const destination = ++localFileDestination;
@@ -994,14 +1147,14 @@ async function pasteReadyLocalFiles(stationToken?: string, point?: { x: number; 
       tunnel.sendMessage("mouse", x, y, 0);
     }
     if (await sendUploadedFiles(token, targetActive)) {
-      if (!stationToken) readyLocalFiles.value = undefined;
+      if (readyLocalFiles.value?.token === token) readyLocalFiles.value = undefined;
     } else if (connected && !closed) {
-      setClipboardInfo("文件仍待粘贴，请选好位置后重试", true);
+      setFileInfo("文件仍待粘贴，请选好位置后重试", true);
     }
   } catch (error) {
     if (targetActive()) {
-      setClipboardInfo((error as Error).message || "文件粘贴失败", true);
-      if (stationToken) toggleClipboard();
+      setFileInfo((error as Error).message || "文件粘贴失败", true);
+      if (stationToken) openTransfer("upload");
     }
   } finally {
     stationDropPending = false;
@@ -1014,31 +1167,46 @@ async function pasteFiles(offer: NonNullable<ReturnType<typeof fileOffer>>) {
   pastePending = true;
   const generation = pasteGeneration;
   try {
-    setClipboardInfo("正在等待源会话的文件");
-    const token = await offer.ready;
-    if (!token) {
+    setFileInfo("正在等待源会话的文件");
+    const read = await offer.ready;
+    if (!read) {
       if (offer.detecting && !fileOffer() && generation === pasteGeneration && canvasActive()) {
         if (props.clipboard) await pasteWithControl();
         else special([remotePasteKey(), 0x76]);
-      } else setClipboardInfo("源文件已失效，请重新复制", true);
+      } else setFileInfo("源文件已失效，请重新复制", true);
       return;
     }
     if (fileOffer() !== offer || generation !== pasteGeneration || !canvasActive()) return;
     lastRemoteText = undefined;
     if (offer.source !== props.sessionId) {
-      setClipboardInfo("正在准备远端粘贴");
-      const installed = await installFileClipboard(token);
-      if (!installed) {
-        setClipboardInfo("目标会话未接受文件，请重新复制并检查 Windows 剪贴板重定向策略", true);
+      setFileInfo("正在准备远端粘贴");
+      const source = await read();
+      const targetActive = () => fileOffer() === offer && generation === pasteGeneration && canvasActive();
+      if (!targetActive()) return;
+      if (!source) {
+        setFileInfo("暂时无法读取源文件，请稍后重试或重新复制", true);
         return;
       }
+      const token = await uploadToStation(source);
+      if (!targetActive()) return;
+      if (!token) {
+        setFileInfo(stationError.value || "无法暂存源文件，请重试", true);
+        return;
+      }
+      await sendUploadedFiles(token, targetActive);
+      return;
     }
     if (fileOffer() === offer && generation === pasteGeneration && canvasActive()) {
       release();
       special([remotePasteKey(), 0x76]);
-      setClipboardInfo("已在目标窗口执行文件粘贴");
+      setFileInfo("已在目标窗口执行文件粘贴");
     }
-  } finally { pastePending = false; }
+  } catch (error) {
+    if (generation === pasteGeneration) setFileInfo((error as Error).message || "文件粘贴失败", true);
+  } finally {
+    if (filePasteProgress.value === "preparing") showFilePasteProgress();
+    pastePending = false;
+  }
 }
 class ClipboardTimeoutError extends Error {}
 
@@ -1108,6 +1276,8 @@ function transferText(value: string, mode: "send" | "paste" | "sync" = "send") {
   });
 }
 async function syncLocalClipboard() {
+  // Regaining focus must not overwrite a remote file selection with local text.
+  if (copiedFiles.value.length) return;
   if (localFilePastePending.value || keyboardPaste.value || remoteClipboardTimedOut.value || useRemoteClipboard || !clipboardActive() || (props.fileClipboard && fileOffer())) return;
   const revision = ++clipboardRevision;
   try {
@@ -1123,7 +1293,7 @@ async function syncLocalClipboard() {
 }
 function pasteOrdinaryFiles(files: File[]) {
   if (!files.length) {
-    setClipboardInfo("浏览器未提供文件内容，请拖拽或使用上传文件", true);
+    setFileInfo("浏览器未提供文件内容，请拖拽或使用上传文件", true);
     return;
   }
   void pasteLocalFiles(files);
@@ -1136,12 +1306,14 @@ function pasteClipboard(event: ClipboardEvent) {
     event.stopImmediatePropagation();
     release();
     if (!props.fileClipboard) {
-      setClipboardInfo("请在会话设置中开启文件剪贴板并重连", true);
+      setFileInfo("请在会话设置中开启文件剪贴板并重连", true);
       return;
     }
-    const { files, hasDirectory } = localFiles(data);
+    const { files, entries, hasDirectory } = localFiles(data);
     if (hasDirectory) {
-      setClipboardInfo("文件夹请使用文件传输面板上传", true);
+      void droppedTransferEntries(entries).then(batch => {
+        if (canvasActive() && !closed) return pasteLocalFiles(batch);
+      }).catch(error => setFileInfo(error.message, true));
       return;
     }
     pasteOrdinaryFiles(files);
@@ -1293,7 +1465,6 @@ function sendText() {
   transferText(text.value);
 }
 const keyboardPaste = ref(false);
-const keyboardPasteAdvancedOpen = ref(false);
 watch(keyboardPaste, () => {
   ++pasteGeneration;
   ++clipboardRevision;
@@ -1329,6 +1500,7 @@ async function sendKeyboardText(value: string, method: "gtk" | "windows" = "gtk"
   const run = ++keyboardRun;
   const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
   const tap = (key: number) => { client.sendKeyEvent(1, key); client.sendKeyEvent(0, key); };
+  transferOpen.value = false;
   clipboardOpen.value = true;
   keyboardSending.value = true;
   try {
@@ -1389,23 +1561,15 @@ onMounted(async () => {
   try {
     const t = await api("/sessions/" + props.sessionId + "/ticket", "POST", {});
     if (closed) return;
-    resumable.value = !!t.resumableFileTransfer;
+
     tunnel = new Guacamole.WebSocketTunnel(t.webSocketPath);
     client = new Guacamole.Client(tunnel);
     const receiveInstruction = tunnel.oninstruction;
-    const encoder = new TextEncoder();
     tunnel.oninstruction = (opcode: string, args: string[]) => {
-      if (opcode === "file-ready") { advancedTransfer.scheduleRefresh(); return; }
-      if (opcode === "file-notice") { stagedNotice.value = args[0] || ""; return; }
-      if (settingsOpen.value && measureDisplay.value) {
-        // Count incoming Guacamole instruction bytes, excluding WebSocket framing.
-        displayBytes += opcode.length + String(opcode.length).length + 2;
-        for (const arg of args) {
-          const length = /^[\x00-\x7f]*$/.test(arg) ? arg.length : encoder.encode(arg).length;
-          displayBytes += length + String(arg.length).length + 2;
-        }
-        if (opcode === "sync") displayUpdates++;
-      }
+      measurements?.receive(opcode, args);
+      if (opcode === "latency") return;
+      if (opcode === "disk-unavailable") { diskUnavailable.value = true; return; }
+
       receiveInstruction?.call(tunnel, opcode, args);
     };
     tunnel.onstatechange = (state: number) => {
@@ -1414,7 +1578,7 @@ onMounted(async () => {
       if (state === 1) emit('progress', 'waiting');
       if (state === 2) {
         status.value = firstFrame ? '已中断' : '连接失败';
-        disconnectTransfer();
+
         screenWindows.close();
       }
       if (state === 3) status.value = '连接不稳定';
@@ -1430,6 +1594,7 @@ onMounted(async () => {
       else { clearTimeout(resizeTimer); clearTimeout(resizeRetry); stopClipboard(); stopFiles(); }
     };
     client.onsync = () => {
+      measurements?.flush();
       if (closed || (firstFrame && !screenWindows.active)) return;
       // A sync only schedules rendering. Wait for the display queue to flush.
       client.getDisplay().flush(() => {
@@ -1452,9 +1617,6 @@ onMounted(async () => {
       fit();
       if (connected && props.protocol === "rdp") requestRemoteSize();
     };
-    if (props.protocol === "rdp" && props.fileTransfer) {
-      client.onfile = receive;
-    }
     client.onclipboard = (stream: any, mime: string) => {
       if (props.protocol === "rdp" && props.clipboard && mime === "application/x-fnos-rdp-text-status") {
         receiveClipboard(stream, textStatus);
@@ -1512,11 +1674,11 @@ onMounted(async () => {
       client.getDisplay().moveCursor(x, y);
       // The vendored client only encodes the five vertical/basic mouse buttons.
       tunnel.sendMessage("mouse", x, y, mask);
-    });
+    }, () => longPressAction.value);
     observer = new ResizeObserver(updateViewport);
     observer.observe(canvas.value!);
     const query = new URLSearchParams({ ticket: t.ticket });
-    if (resumable.value) query.set("transfer", "resumable");
+
     if (props.protocol === "rdp") {
       playbackContext = Guacamole.AudioContextFactory.getAudioContext();
       if (playbackContext) {
@@ -1560,9 +1722,9 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   resetTouchGesture?.();
   closed = true;
-  disconnectTransfer();
+
   screenWindows.close();
-  advancedTransfer.dispose();
+  downloads.dispose();
   cancelKeyboardRestore();
   resetMobileComposition();
   stopFiles();
@@ -1601,29 +1763,31 @@ onBeforeUnmount(() => {
         <div v-if="!toolbarTarget" class="desktop-identity"><Monitor v-if="!toolbarTarget" :size="18"/><strong v-if="!toolbarTarget">{{ name }}</strong><span class="status" :class="{ good: status === '已连接' }">{{ status }}</span></div>
         <div class="desktop-actions">
           <button ref="settingsButton" aria-label="会话设置" title="会话设置" :class="{ 'session-settings-active': settingsOpen }" :aria-expanded="settingsOpen" @click="toggleSettings"><Settings :size="16" aria-hidden="true"/><span v-if="!toolbarTarget">会话设置</span></button>
-          <button v-if="clipboard || fileClipboard" ref="clipboardButton" type="button" aria-label="剪贴板"
-            :class="{ 'session-settings-active': clipboardOpen }" :title="'剪贴板 · ' + clipboardToolbarInfo"
-            :aria-description="clipboardToolbarInfo" :aria-expanded="clipboardOpen" :aria-controls="clipboardId + '-panel'" @click="toggleClipboard">
+          <button v-if="clipboard" ref="clipboardButton" type="button" aria-label="剪贴板"
+            :class="{ 'session-settings-active': clipboardOpen }" :title="'剪贴板 · ' + clipboardInfo"
+            :aria-description="clipboardInfo" :aria-expanded="clipboardOpen" :aria-controls="clipboardId + '-panel'" @click="toggleClipboard">
             <span class="clipboard-indicator" aria-hidden="true">
-              <span v-if="typeof filePasteProgress === 'number'" class="clipboard-percent">{{ filePasteProgress }}%</span>
-              <LoaderCircle v-else-if="filePasteProgress === 'preparing'" :size="16" class="clipboard-placing" />
-              <Check v-else-if="filePasteProgress === 'sent'" :size="16" class="clipboard-sent" />
-              <template v-else>
-                <Clipboard :size="16"/>
-                <span v-if="readyLocalFiles || clipboardAttention || remoteClipboardTimedOut"
-                  class="clipboard-attention" :class="{ 'clipboard-files-ready': readyLocalFiles }"/>
-              </template>
+              <Clipboard :size="16"/>
+              <span v-if="clipboardAttention || remoteClipboardTimedOut" class="clipboard-attention"/>
             </span>
             <span v-if="!toolbarTarget" class="secondary-label">剪贴板</span>
           </button>
           <AppSelect v-if="dualScreenReady" v-model="screenView" :options="screenViewOptions" aria-label="切换远程屏幕" class="desktop-screen-select" />
           <button v-if="protocol === 'rdp'" ref="transferButton" type="button"
             :class="{ 'session-settings-active': transferOpen }"
-            :aria-controls="transferId" :aria-expanded="transferOpen" aria-label="文件传输" :title="readyDownloads ? '有文件可下载' : '文件传输'"
-            :aria-description="readyDownloads ? readyDownloads + ' 个文件可下载' : undefined"
+            :aria-controls="transferId" :aria-expanded="transferOpen" aria-label="文件传输" :title="transferToolbarInfo ? '文件传输 · ' + transferToolbarInfo : '文件传输'"
+            :aria-description="transferToolbarInfo || undefined"
             @click="transferOpen ? closeTransfer() : openTransfer()">
-            <FolderUp :size="16" aria-hidden="true"/><span v-if="!toolbarTarget">文件传输</span>
-            <span v-if="readyDownloads" class="clipboard-attention" aria-hidden="true"/>
+            <span class="clipboard-indicator" aria-hidden="true">
+              <span v-if="typeof filePasteProgress === 'number'" class="clipboard-percent">{{ filePasteProgress }}%</span>
+              <LoaderCircle v-else-if="filePasteProgress === 'preparing'" :size="16" class="clipboard-placing" />
+              <Check v-else-if="filePasteProgress === 'sent'" :size="16" class="clipboard-sent" />
+              <Folder v-else :size="16">
+                <path d="M12 16.5v-7m-3.5 3.5L12 9.5l3.5 3.5" class="transfer-arrow"
+                  :class="{ 'is-ready': readyLocalFiles || readyDownloads, 'has-warning': fileWarning }"/>
+              </Folder>
+            </span>
+            <span v-if="!toolbarTarget">文件传输</span>
           </button>
           <button v-if="showMobileKeyboard" type="button" class="mobile-keyboard-button" :class="{ 'session-settings-active': mobileKeyboardFocused }"
             :disabled="status !== '已连接'" aria-label="键盘" title="打开本机键盘" @click="openMobileKeyboard">
@@ -1637,126 +1801,152 @@ onBeforeUnmount(() => {
       </Teleport>
       <div v-if="error" class="desktop-message error" role="alert">{{ error }}</div>
       <section ref="settingsPanel" v-show="settingsOpen" class="session-settings" :style="{ maxHeight: settingsMaxHeight }" role="dialog" aria-label="会话设置" aria-modal="false" @keydown.esc.stop.prevent="closeSettings">
-        <div class="session-settings-heading"><h2>会话设置</h2><button aria-label="关闭会话设置" @click="closeSettings"><X :size="16"/></button></div>
-        <div class="session-settings-body">
-          <section class="session-settings-group"><h3>画质与性能</h3>
-            <label class="session-row">画质模式<AppSelect v-model="renderMode" @change="changeRenderMode" aria-label="画质模式" :options="renderModeOptions"/></label>
-            <p class="session-settings-hint">{{ renderMode === 'clear' ? '无损画面，适合文字和代码；视频可能较慢。' : renderMode === 'smooth' ? (protocol === 'rdp' ? '优先动态画面；自动分辨率最高 1920 × 1080，固定分辨率保持所选尺寸。' : '降低图像质量与压缩负担，优先动态画面。') : '自动平衡画面清晰度和传输速度，适合日常操作。' }}</p>
-            <label class="session-row">帧率上限<AppSelect v-model="frameRateLimit"
-              aria-label="帧率上限" :options="frameRateOptions"/></label>
-            <details class="session-scale-details quality-options">
-              <summary>高级画质</summary>
-              <template v-if="protocol === 'rdp'">
-                <label class="session-row">色深<AppSelect v-model="colorDepth" aria-label="RDP 色深" :options="colorDepthOptions"/></label>
-                <label class="session-row">图形管线<AppSelect v-model="rdpGraphics" aria-label="RDP 图形管线"
-                  :disabled="colorDepth === '16' || renderMode === 'clear'" :options="graphicsOptions"/></label>
-              </template>
-              <template v-else>
-                <label v-if="renderMode !== 'clear'" class="session-row">JPEG 画质<AppSelect v-model="vncQuality" aria-label="JPEG 画质" :options="vncQualityOptions"/></label>
-                <label class="session-row">压缩级别<AppSelect v-model="vncCompression" aria-label="VNC 压缩级别" :options="vncQualityOptions"/></label>
-              </template>
-            </details>
-            <details class="session-scale-details" @toggle="toggleDisplayMeasurements">
-              <summary>传输统计</summary>
-              <dl class="display-rate" v-if="measureDisplay && displayRate">
-                <dt>接收流量</dt><dd>{{ displayRate.download.toFixed(2) }} Mbps</dd>
-                <dt>画面更新</dt><dd>{{ displayRate.updates }} 次/秒</dd>
+        <div class="session-settings-heading">
+          <h2><Settings :size="16" aria-hidden="true"/>会话设置</h2>
+          <button aria-label="关闭会话设置" @click="closeSettings"><X :size="16"/></button>
+        </div>
+        <div class="settings-tabs" role="tablist" aria-label="会话设置分类" @keydown="navigatePanelTabs">
+          <button v-for="tab in settingsTabs" :key="tab.id" type="button" role="tab"
+            :id="displayId + '-' + tab.id" :aria-controls="displayId + '-body'"
+            :aria-selected="settingsTab === tab.id" :tabindex="settingsTab === tab.id ? 0 : -1"
+            @click="settingsTab = tab.id">{{ tab.label }}</button>
+        </div>
+        <div class="session-settings-body" :key="settingsTab" role="tabpanel"
+          :id="displayId + '-body'" :aria-labelledby="displayId + '-' + settingsTab">
+          <template v-if="settingsTab === 'common'">
+            <section class="session-settings-group">
+              <div class="session-group-heading">
+                <h3>显示</h3>
+                <output aria-label="实际分辨率">{{ remoteResolution.width && remoteResolution.height ? `${remoteResolution.width} × ${remoteResolution.height}` : '等待远端返回' }}{{ resizeInfo ? ` · ${resizeInfo}` : '' }}{{ rdpDualScreen && status === '已连接' && !dualScreenReady ? ' · 远端未应用双屏尺寸' : '' }}</output>
+              </div>
+              <div class="session-card">
+                <label class="session-row">画面适配<AppSelect v-model="zoom" @change="updateViewport" aria-label="画面缩放" :options="zoomOptions"/></label>
+                <label v-if="protocol === 'rdp'" class="session-row">屏幕布局<AppSelect :model-value="dualScreen ? 'dual' : 'single'" @change="dualScreen = $event === 'dual'" aria-label="屏幕布局"
+                  :options="[{ value: 'single', label: '单屏' }, { value: 'dual', label: '双屏（每屏 1920 × 1080）' }]"/></label>
+                <div v-if="dualScreenReady && !showMobileKeyboard" class="session-row">
+                  <span>独立窗口</span>
+                  <div class="session-key-actions">
+                    <button type="button" @click="openScreenWindow(1)">打开屏幕 1</button>
+                    <button type="button" @click="openScreenWindow(2)">打开屏幕 2</button>
+                  </div>
+                </div>
+                <p v-if="screenWindowNotice" class="session-settings-hint" role="status">{{ screenWindowNotice }}</p>
+                <SessionResolution v-if="protocol === 'rdp' && !rdpDualScreen" :value="targetResolution" @change="chooseResolution"/>
+                <div v-if="protocol === 'rdp' && !rdpDualScreen" class="session-row session-content-size">
+                  <span :id="contentLabelId">内容大小</span>
+                  <fieldset title="重连后应用内容大小">
+                    <div class="content-size-options" role="radiogroup" :aria-labelledby="contentLabelId" @keydown="contentSizeKey">
+                      <button v-for="preset in [{ value: 0.75, label: '小' }, { value: 1, label: '标准' }, { value: 1.5, label: '大' }]" :key="preset.value" role="radio" :aria-checked="Number(displayScale) === preset.value" @click="chooseContentSize(preset.value)">{{ preset.label }}</button>
+                    </div>
+                    <AppSelect v-model="displayScale" @change="changeDisplayScale" aria-label="显示缩放" :options="scaleOptions"/>
+                  </fieldset>
+                </div>
+              </div>
+            </section>
+            <section class="session-settings-group">
+              <h3>剪贴板</h3>
+              <div class="session-card">
+                <div class="session-switches">
+                  <div class="session-switch-option">
+                    <span :id="clipboardId + '-text-label'">文本剪贴板</span>
+                    <input :aria-labelledby="clipboardId + '-text-label'" class="session-wallpaper-switch" type="checkbox" role="switch" v-model="textEnabled" />
+                  </div>
+                  <div v-if="protocol === 'rdp'" class="session-switch-option">
+                    <span :id="clipboardId + '-files-label'">文件剪贴板</span>
+                    <input :aria-labelledby="clipboardId + '-files-label'" class="session-wallpaper-switch" type="checkbox" role="switch" v-model="filesEnabled" />
+                  </div>
+                </div>
+                <label v-if="protocol === 'vnc' && textEnabled" class="session-row"><span class="font-semibold text-ink">文本编码</span><AppSelect
+                  v-model="clipboardEncoding" aria-label="剪贴板文本编码"
+                  :options="[{ value: 'UTF-8', label: 'UTF-8' }, { value: 'ISO8859-1', label: 'Latin-1（旧服务器）' }]"
+                /></label>
+              </div>
+            </section>
+          </template>
+          <DiskMapping v-else-if="settingsTab === 'disk'" v-model:path="diskPath" v-model:writable="diskWrite" :unavailable="diskUnavailable"/>
+          <template v-else-if="settingsTab === 'quality'">
+            <section class="session-settings-group">
+              <h3>画质与性能</h3>
+              <div class="session-card">
+                <label v-if="showPresets" class="session-row">画质预设<AppSelect aria-label="画质预设"
+                  :model-value="activePreset?.id ?? 'custom'" :options="presetOptions" @change="choosePreset"/></label>
+                <SessionResolution v-if="showPresets" :key="activePreset?.id" :value="targetResolution" staged @change="presetResolution = $event"/>
+                <label class="session-row">画质模式<AppSelect v-model="renderMode" @change="!showPresets && changeRenderMode()" aria-label="画质模式" :options="renderModeOptions"/></label>
+                <p v-if="renderMode === 'smooth' && showPresets && targetResolution === 'auto'" class="session-settings-hint">流畅优先时，自动分辨率最高为 1920 × 1080。</p>
+                <label class="session-row">帧率上限<AppSelect v-model="frameRateLimit" aria-label="帧率上限" :options="frameRateOptions"/></label>
+                <div v-if="protocol === 'rdp'" class="session-switches">
+                  <div class="session-switch-option">
+                    <span :id="displayId + '-wallpaper-label'">桌面壁纸</span>
+                    <input :aria-labelledby="displayId + '-wallpaper-label'" class="session-wallpaper-switch" type="checkbox" role="switch" v-model="wallpaper" @change="saveWallpaper(wallpaper)" />
+                  </div>
+                </div>
+              </div>
+            </section>
+            <section class="session-settings-group">
+              <h3>高级画质</h3>
+              <div class="session-card" :class="{ 'rdp-graphics-options': protocol === 'rdp' }">
+                <template v-if="protocol === 'rdp'">
+                  <label class="session-row">色彩质量<AppSelect v-model="colorDepth" aria-label="色彩质量" :options="colorDepthOptions"/></label>
+                  <label class="session-row">画面传输方式<AppSelect aria-label="画面传输方式"
+                    :model-value="compatibilityRequired ? 'off' : rdpGraphics" @update:model-value="rdpGraphics = $event"
+                    :disabled="compatibilityRequired" :options="graphicsOptions"/></label>
+                </template>
+                <template v-else>
+                  <label v-if="renderMode !== 'clear'" class="session-row">JPEG 画质<AppSelect v-model="vncQuality" aria-label="JPEG 画质" :options="vncQualityOptions"/></label>
+                  <label class="session-row">压缩级别<AppSelect v-model="vncCompression" aria-label="VNC 压缩级别" :options="vncQualityOptions"/></label>
+                </template>
+              </div>
+            </section>
+            <details class="session-card session-stats" @toggle="toggleDisplayMeasurements">
+              <summary><ChevronRight :size="14" aria-hidden="true"/>传输统计</summary>
+              <dl class="display-rate" v-if="measureDisplay">
+                <dt>接收流量</dt><dd>{{ displayRate ? displayRate.download.toFixed(2) + ' Mbps' : '—' }}</dd>
+                <dt>浏览器绘制帧率</dt><dd>{{ displayRate ? displayRate.fps + ' 帧/秒' : '—' }}</dd>
+                <dt>到 NAS 往返延迟</dt><dd>{{ displayRate?.latency != null ? displayRate.latency + ' ms' : '—' }}</dd>
               </dl>
-              <p v-else-if="measureDisplay" class="session-settings-hint">正在等待会话数据</p>
             </details>
-          </section>
-          <section class="session-settings-group"><h3>显示</h3>
-            <label v-if="protocol === 'rdp'" class="session-row">桌面壁纸<input class="session-wallpaper-switch" type="checkbox" role="switch" aria-label="桌面壁纸" v-model="wallpaper" @change="saveWallpaper(wallpaper)" /></label>
-            <label class="session-row">画面适配<AppSelect v-model="zoom" @change="updateViewport" aria-label="画面缩放"
-              :options="[
-                { value: 'fit', label: '适应窗口（保持比例）' }, { value: 'fill', label: '铺满窗口（拉伸）' }, { value: '1', label: '像素原始尺寸' },
-                { value: '1.25', label: '放大 125%' }, { value: '1.5', label: '放大 150%' },
-                { value: '2', label: '放大 200%' }, { value: '0.75', label: '缩小 75%' }, { value: '0.5', label: '缩小 50%' },
-              ]"/></label>
-            <label v-if="protocol === 'rdp'" class="session-row">屏幕布局<AppSelect :model-value="dualScreen ? 'dual' : 'single'" @change="dualScreen = $event === 'dual'" aria-label="屏幕布局"
-              :options="[{ value: 'single', label: '单屏' }, { value: 'dual', label: '双屏（每屏 1920 × 1080）' }]"/></label>
-            <div v-if="dualScreenReady && !showMobileKeyboard" class="session-row">
-              <span>独立窗口</span>
-              <div class="session-key-actions">
-                <button type="button" @click="openScreenWindow(1)">打开屏幕 1</button>
-                <button type="button" @click="openScreenWindow(2)">打开屏幕 2</button>
+          </template>
+          <template v-else>
+            <section class="session-settings-group">
+              <h3>指针与输入</h3>
+              <div class="session-card session-input-card">
+                <div class="session-row">
+                  <span :id="longPressId">单指长按</span>
+                  <div class="long-press-options" role="radiogroup" :aria-labelledby="longPressId">
+                    <label v-for="option in longPressOptions" :key="option.value">
+                      <input type="radio" :name="longPressId" :value="option.value"
+                        :checked="longPressAction === option.value" @change="chooseLongPress(option.value)" />
+                      <span>{{ option.label }}</span>
+                    </label>
+                  </div>
+                </div>
+                <label class="session-row">按键映射<AppSelect v-model="modifierMode" @change="changeModifierMode" aria-label="键盘映射" :options="[
+                  { value: 'native', label: '沿用本机设置' }, { value: 'mac', label: 'Command / Win 作为 Ctrl' },
+                  { value: 'swap', label: '交换 Ctrl 与 Command / Win' },
+                ]"/></label>
+                <label v-if="protocol==='vnc'" class="session-row">粘贴按键<AppSelect v-model="pasteModifier" @change="savePasteModifier" aria-label="远端粘贴快捷键" :options="[{value:'ctrl',label:'Ctrl+V · Windows / Linux'},{value:'command',label:'Command+V · macOS'}]"/></label>
+                <div v-if="protocol === 'rdp' && clipboard" class="session-switch-option">
+                  <span :id="clipboardId + '-keyboard-label'">使用键盘粘贴</span>
+                  <input :aria-labelledby="clipboardId + '-keyboard-label'" v-model="keyboardPaste" class="session-wallpaper-switch" type="checkbox" role="switch" />
+                  <button type="button" class="session-clipboard-help" aria-label="键盘粘贴说明"
+                    :aria-expanded="keyboardPasteHelp" :aria-controls="clipboardId + '-help'" @click="keyboardPasteHelp = !keyboardPasteHelp">
+                    <CircleHelp :size="15" aria-hidden="true" />
+                  </button>
+                </div>
+                <p v-show="keyboardPasteHelp" :id="clipboardId + '-help'" class="session-settings-hint">
+                  仅适用于 Linux 的 GTK 应用，换行会触发回车。Windows 请使用文本剪贴板，以免中文变成乱码。
+                </p>
               </div>
-            </div>
-            <p v-if="screenWindowNotice" class="session-settings-hint" role="status">{{ screenWindowNotice }}</p>
-            <label v-if="protocol === 'rdp' && !rdpDualScreen" class="session-row">分辨率<AppSelect v-model="resolutionChoice" @change="chooseResolution" aria-label="分辨率" :options="displayResolutionOptions"/></label>
-            <form v-if="protocol === 'rdp' && !rdpDualScreen && resolutionChoice === 'custom'" class="custom-resolution" @submit.prevent="applyCustomResolution">
-              <div class="custom-resolution-fields">
-                <label>宽度<input v-model="customWidth" inputmode="numeric" maxlength="4" aria-label="分辨率宽度" /></label>
-                <label>高度<input v-model="customHeight" inputmode="numeric" maxlength="4" aria-label="分辨率高度" /></label>
+            </section>
+            <section class="session-settings-group">
+              <h3>发送特殊按键</h3>
+              <div class="session-card session-key-actions">
+                <button :disabled="status !== '已连接'" @click="special([0xffe3, 0xffe9, 0xffff])">Ctrl+Alt+Del</button>
+                <button :disabled="status !== '已连接'" @click="special([protocol === 'rdp' ? 0xffeb : 0xffe7])">{{ protocol === 'rdp' ? 'Win' : 'Win / Cmd' }}</button>
+                <button :disabled="status !== '已连接'" @click="special([0xffe9])">{{ protocol === 'rdp' ? 'Alt' : 'Option' }}</button>
               </div>
-              <p v-if="!customValid" class="session-settings-hint">宽度 320–4096，高度 200–2160</p>
-              <button type="submit" :disabled="!customValid">应用分辨率</button>
-            </form>
-            <div class="session-row session-resolution-readout"><span>实际分辨率</span><output aria-label="实际分辨率">{{ remoteResolution.width && remoteResolution.height ? `${remoteResolution.width} × ${remoteResolution.height}` : '等待远端返回' }}{{ resizeInfo ? ` · ${resizeInfo}` : '' }}{{ rdpDualScreen && status === '已连接' && !dualScreenReady ? ' · 远端未应用双屏尺寸' : '' }}</output></div>
-            <div v-if="protocol === 'rdp' && !rdpDualScreen" class="session-row session-content-size"><span :id="contentLabelId">内容大小</span><fieldset title="内容大小保存后，通过重连应用；Windows 将按匹配的显示比例绘制">
-              <div class="content-size-options" role="radiogroup" :aria-labelledby="contentLabelId" @keydown="contentSizeKey">
-                <button v-for="preset in [{ value: 0.75, label: '小' }, { value: 1, label: '标准' }, { value: 1.5, label: '大' }]" :key="preset.value" role="radio" :aria-checked="Number(displayScale) === preset.value" @click="chooseContentSize(preset.value)">{{ preset.label }}</button>
-              </div>
-              <details class="session-scale-details"><summary>更多比例<span>{{ Math.round(Number(displayScale) * 100) }}%</span></summary>
-                <AppSelect v-model="displayScale" @change="changeDisplayScale" aria-label="显示缩放" :options="[
-                  { value: '0.5', label: '50% · 更多内容' }, { value: '0.75', label: '75%' },
-                  { value: '1', label: '100% · 标准' }, { value: '1.25', label: '125%' },
-                  { value: '1.5', label: '150% · 大字' }, { value: '1.75', label: '175%' }, { value: '2', label: '200%' },
-                ]"/>
-              </details>
-            </fieldset></div>
-          </section>
-          <section class="session-settings-group"><h3>剪贴板</h3>
-            <div class="session-clipboard-options">
-              <div class="session-clipboard-option">
-                <label :for="clipboardId + '-text'">文本剪贴板</label>
-                <input :id="clipboardId + '-text'" class="session-wallpaper-switch" type="checkbox" role="switch" v-model="textEnabled" />
-              </div>
-              <div v-if="protocol === 'rdp'" class="session-clipboard-option">
-                <label :for="clipboardId + '-files'">文件剪贴板</label>
-                <input :id="clipboardId + '-files'" class="session-wallpaper-switch" type="checkbox" role="switch" v-model="filesEnabled" />
-              </div>
-            </div>
-            <div v-if="protocol === 'rdp' && clipboard" class="session-scale-details">
-              <div class="flex items-center gap-1">
-                <button type="button" class="session-clipboard-disclosure"
-                  :aria-expanded="keyboardPasteAdvancedOpen" :aria-controls="clipboardId + '-advanced'"
-                  @click="keyboardPasteAdvancedOpen = !keyboardPasteAdvancedOpen">
-                  <ChevronRight :size="12" :class="{ 'rotate-90': keyboardPasteAdvancedOpen }" aria-hidden="true" />
-                  高级选项
-                </button>
-                <ElPopover v-if="settingsOpen" trigger="click" placement="top-start" :append-to="panel"
-                  width="min(288px, calc(100vw - 32px))">
-                  <template #reference>
-                    <button type="button" class="session-clipboard-help" aria-label="键盘粘贴说明">
-                      <CircleHelp :size="15" aria-hidden="true" />
-                    </button>
-                  </template>
-                  <p class="m-0 leading-relaxed">仅在远端使用 Linux GTK 应用时开启。Windows 上粘贴中文可能会打出一串十六进制字符，请关闭此选项并使用文本剪贴板。键盘粘贴较慢，换行会按下回车。</p>
-                </ElPopover>
-              </div>
-              <div v-show="keyboardPasteAdvancedOpen" :id="clipboardId + '-advanced'" class="session-clipboard-option">
-                <label :for="clipboardId + '-keyboard'">使用键盘粘贴</label>
-                <input :id="clipboardId + '-keyboard'" v-model="keyboardPaste" class="session-wallpaper-switch" type="checkbox" role="switch" />
-              </div>
-            </div>
-            <label v-if="protocol === 'vnc' && textEnabled" class="session-row"><span class="font-semibold text-ink">文本编码</span><AppSelect
-              v-model="clipboardEncoding" aria-label="剪贴板文本编码"
-              :options="[{ value: 'UTF-8', label: 'UTF-8' }, { value: 'ISO8859-1', label: 'Latin-1（旧服务器）' }]"
-            /></label>
-          </section>
-          <section class="session-settings-group"><h3>键盘</h3>
-            <label class="session-row">按键映射<AppSelect v-model="modifierMode" @change="changeModifierMode" aria-label="键盘映射" :options="[
-              { value: 'native', label: '沿用本机设置' }, { value: 'mac', label: 'Command / Win 作为 Ctrl' },
-              { value: 'swap', label: '交换 Ctrl 与 Command / Win' },
-            ]"/></label>
-            <label v-if="protocol==='vnc'" class="session-row">远端粘贴快捷键<AppSelect v-model="pasteModifier" @change="savePasteModifier" aria-label="远端粘贴快捷键" :options="[{value:'ctrl',label:'Ctrl+V · Windows / Linux'},{value:'command',label:'Command+V · macOS'}]"/></label>
-            <div class="session-row"><span>特殊按键</span><div class="session-key-actions">
-              <button :disabled="status !== '已连接'" @click="special([0xffe3, 0xffe9, 0xffff])">Ctrl+Alt+Del</button>
-              <button :disabled="status !== '已连接'" @click="special([protocol === 'rdp' ? 0xffeb : 0xffe7])">{{ protocol === 'rdp' ? 'Win' : 'Win / Command' }}</button>
-              <button :disabled="status !== '已连接'" @click="special([0xffe9])">{{ protocol === 'rdp' ? 'Alt' : 'Option' }}</button>
-            </div></div>
-          </section>
+            </section>
+          </template>
         </div>
         <footer v-if="reconnectPending" class="session-settings-footer">
           <p>{{ pendingLabels }}待应用</p>
@@ -1789,119 +1979,101 @@ onBeforeUnmount(() => {
       @keydown.esc.stop.prevent="closeTransfer" @dragover="allowFileDrop" @drop="dropFiles">
       <div class="clipboard-heading">
         <h2 :id="transferId + '-heading'" ref="transferHeading" tabindex="-1">文件传输</h2>
+        <div class="transfer-tabs" role="tablist" aria-label="文件操作" @keydown="navigatePanelTabs">
+          <button v-for="tab in transferTabs" :key="tab.id" type="button" role="tab"
+            :id="transferId + '-' + tab.id" :aria-controls="transferId + '-body'"
+            :aria-selected="transferTab === tab.id" :tabindex="transferTab === tab.id ? 0 : -1"
+            @click="transferTab = tab.id">
+            {{ tab.label }}<span v-if="tab.id === 'download' && readyDownloads" class="transfer-count" aria-hidden="true">{{ readyDownloads }}</span>
+          </button>
+        </div>
         <button type="button" aria-label="关闭传输面板" @click="closeTransfer"><X :size="16" /></button>
       </div>
-      <div v-if="!fileTransfer" class="clipboard-body">
-        <p>开启后会重新连接，Windows 会显示「fnOS Transfer」盘。</p>
-        <div class="clipboard-actions">
-          <button type="button" class="primary" :disabled="status !== '已连接'" @click="applySettings({ fileTransfer: true })">开启并重连</button>
-        </div>
-      </div>
-      <div v-else class="clipboard-body file-transfer-body">
-        <div class="clipboard-actions">
-          <input ref="transferInput" type="file" multiple hidden @change="selectTransferFiles" />
-          <button type="button" class="primary" :disabled="status !== '已连接' || !uploadAvailable" @click="transferInput?.click()">
-            <FolderUp :size="16" aria-hidden="true" />上传文件
-          </button>
-          <input v-if="resumable" ref="folderInput" type="file" webkitdirectory multiple hidden @change="selectTransferFiles" />
-          <button v-if="resumable" type="button" :disabled="status !== '已连接'" @click="selectTransferFolder">上传文件夹</button>
-          <button type="button" :disabled="status !== '已连接'" @click="applySettings({ fileTransfer: false })">停用并重连</button>
-        </div>
-        <details>
-          <summary>传输方法</summary>
-          <p v-if="resumable">把文件或文件夹拖入本面板，上传到「fnOS Transfer」盘。下载时，把远端内容复制到「fnOS Transfer」盘中的 Download 文件夹。单个文件或文件夹最多 2 GiB，文件夹最多 512 项。未传完的上传和待下载文件暂存 24 小时。</p>
-          <p v-if="resumable && !canSaveFolder">当前浏览器可逐个下载文件。保留目录结构保存到本机需要支持文件夹选择的浏览器。</p>
-          <p v-if="!resumable">把文件拖入本面板，上传到「fnOS Transfer」盘，单个文件最多 2 GiB。从远端下载时，把文件复制到「fnOS Transfer」盘中的 Download 文件夹。</p>
-        </details>
-        <p v-if="resumable && stagedNotice" class="transfer-notice" role="status">{{ stagedNotice }}</p>
-        <ul v-if="resumable && stagedUploads.length" class="transfer-list">
-          <li v-for="row in stagedUploads" :key="row.id">
-            <div class="transfer-row">
-              <strong :title="row.name">{{ row.name }}</strong>
-              <button v-if="row.state === '待续传'" type="button" :disabled="status !== '已连接'" @click="advancedTransfer.resume(row)">继续</button>
-              <button v-if="row.state === '待续传'" type="button" @click="advancedTransfer.discard(row)">移除</button>
-            </div>
-            <div class="transfer-meta"><span>{{ row.state }} · {{ formatFileSize(row.size) }}</span></div>
-            <progress v-if="row.state === '传输中' && row.size" :aria-label="'上传进度 ' + row.name" :value="row.bytes" :max="row.size" />
-            <p v-if="row.message" class="transfer-notice" role="status">{{ row.message }}</p>
-          </li>
-        </ul>
-        <ul v-if="resumable && canSaveFolder && downloadFolders.length" class="transfer-list">
-          <li v-for="folder in downloadFolders" :key="folder" class="transfer-row">
-            <strong :title="folder">{{ folder }}</strong>
-            <button type="button" :disabled="!!folderSaving" @click="advancedTransfer.saveFolder(folder)">
-              {{ folderSaving === folder ? `已处理 ${folderProgress} 项` : '保存文件夹' }}
+      <div :id="transferId + '-body'" class="clipboard-body file-transfer-body" role="tabpanel"
+        :aria-labelledby="transferId + '-' + transferTab" :key="transferTab">
+        <template v-if="transferTab === 'upload'">
+          <div v-if="readyLocalFiles" class="clipboard-actions">
+            <button type="button" class="primary" :disabled="localFilePastePending || status !== '已连接'" @click="pasteReadyLocalFiles()">
+              粘贴已传文件（{{ readyLocalFiles.count }}）
             </button>
-          </li>
-        </ul>
-        <ul v-if="resumable && stagedDownloads.some(item => !item.directory)" class="transfer-list">
-          <li v-for="item in stagedDownloads.filter(item => !item.directory)" :key="item.id">
-            <div class="transfer-row">
-              <strong :title="item.path">{{ item.path }}</strong>
-              <a :href="advancedTransfer.downloadURL(item)" :download="item.path.split('/').pop()" :aria-label="'下载 ' + item.path">下载</a>
-              <button type="button" :aria-label="'清除暂存 ' + item.path" @click="advancedTransfer.forget(item)">清除</button>
-            </div>
-            <div class="transfer-meta"><span>{{ formatFileSize(item.size) }}</span></div>
-          </li>
-        </ul>
-        <p v-if="!resumable && transferNotice" class="transfer-notice" role="status">{{ transferNotice }}</p>
-        <ul v-if="!resumable && transferRows.length" class="transfer-list">
-          <li v-for="row in transferRows" :key="row.id">
-            <div class="transfer-row">
-              <strong :title="row.name">{{ row.name }}</strong>
-              <button v-if="row.state === '可下载'" type="button" :aria-label="'下载 ' + row.name" @click="save(row)">下载</button>
-            </div>
-            <div class="transfer-meta">
-              <span>{{ row.direction }} · {{ row.state }} · {{ formatFileSize(row.size) }}</span>
-              <span v-if="row.state === '传输中' && row.size">{{ Math.floor(row.bytes / row.size * 100) }}%</span>
-            </div>
-            <progress v-if="row.state === '传输中' && row.size" :aria-label="row.direction + '进度 ' + row.name" :value="row.bytes" :max="row.size" />
-            <p v-if="row.message" class="transfer-notice" role="status">{{ row.message }}</p>
-          </li>
-        </ul>
+          </div>
+          <FileStation v-if="fileClipboard" :target="name" :drop-surface="surface"
+            :disabled="localFilePastePending || status !== '已连接'" @paste-file="pasteReadyLocalFiles" />
+          <div v-else class="clipboard-actions">
+            <button type="button" :disabled="status !== '已连接'" @click="applySettings({ fileClipboard: true })">开启文件剪贴板并重连</button>
+          </div>
+        </template>
+        <template v-else>
+          <ul v-if="unstagedFiles.length" class="transfer-list copied-files" aria-label="远程电脑已复制的文件">
+            <li v-for="file in unstagedFiles" :key="file.index">
+              <div class="transfer-row">
+                <div class="copied-info">
+                  <strong :title="file.name">{{ file.name }}</strong>
+                  <span class="transfer-meta">{{ formatFileSize(file.size) }}</span>
+                </div>
+                <button v-if="file.directory && canSaveFolder" type="button" :disabled="!!folderSaving || readingFile !== undefined"
+                  :aria-label="'保存文件夹 ' + file.name" @click="downloads.saveFolder(() => stageCopied(file.index))">保存文件夹</button>
+                <button type="button" class="copy-download" :disabled="!!folderSaving || readingFile !== undefined"
+                  :aria-label="'下载到本机 ' + file.name" @click="downloadCopied(file.index)">
+                  {{ readingFile === file.index ? (readProgress ? '接收中 ' + readProgress + '%' : '正在接收…') : file.directory ? '下载 ZIP' : '下载到本机' }}
+                </button>
+              </div>
+            </li>
+          </ul>
+          <p v-else-if="fileClipboard && !stagedDownloads.length && !copyNotice" class="transfer-notice" role="status">在远程电脑上复制文件或文件夹，即可在这里下载。</p>
+          <div v-else-if="!fileClipboard" class="clipboard-actions">
+            <button type="button" :disabled="status !== '已连接'" @click="applySettings({ fileClipboard: true })">开启文件剪贴板并重连</button>
+          </div>
+          <p v-if="copyNotice" class="transfer-notice" role="status">{{ copyNotice }}</p>
+          <ul v-if="stagedDownloads.length" class="transfer-list" aria-label="可续传的下载">
+            <li v-for="item in stagedDownloads" :key="item.id">
+              <div class="transfer-row">
+                <strong :title="item.path">{{ item.path }}</strong>
+                <button v-if="item.folder && canSaveFolder" :disabled="!!folderSaving" @click="downloads.saveFolder(item)">
+                  {{ folderSaving === item.id ? '已处理 ' + folderProgress + ' 项' : '保存文件夹' }}
+                </button>
+                <a :href="downloads.downloadURL(item)" :download="item.path" :aria-label="'下载 ' + item.path">下载</a>
+                <button type="button" :aria-label="'清除暂存 ' + item.path" @click="downloads.forget(item)">清除</button>
+              </div>
+              <div class="transfer-meta">{{ formatFileSize(item.size) }} · 保留 24 小时</div>
+            </li>
+          </ul>
+          <details v-if="fileClipboard">
+            <summary>下载说明</summary>
+            <p>在远程电脑上复制文件或文件夹，每批最多 512 项、合计 2 GiB。文件夹可下载为 ZIP。下载中断后可在浏览器下载列表中继续。</p>
+          </details>
+        </template>
+        <p v-if="fileWarning && transferTab === 'upload' && fileWarning !== stationError" class="transfer-notice" role="status">{{ fileWarning }}</p>
+        <p v-if="transferTab === 'download' && stagedNotice" class="transfer-notice" role="status">{{ stagedNotice }}</p>
       </div>
     </section>
     <section v-if="clipboardOpen" :id="clipboardId + '-panel'" class="clipboard" role="dialog" :aria-labelledby="clipboardId + '-title'" aria-modal="false" @keydown.esc.stop.prevent="closeClipboard">
       <div class="clipboard-heading">
-        <h2 :id="clipboardId + '-title'">{{ !clipboard ? '文件中转站' : fileClipboard ? '剪贴板' : '文本剪贴板' }}</h2>
-        <span class="clipboard-status" role="status">{{ filePasteProgressLabel || clipboardInfo }}</span>
+        <h2 :id="clipboardId + '-title'">文本剪贴板</h2>
+        <span class="clipboard-status" role="status">{{ clipboardInfo }}</span>
         <button type="button" aria-label="关闭剪贴板" @click="closeClipboard"><X :size="16" /></button>
       </div>
       <div class="clipboard-body">
-        <div v-if="readyLocalFiles" class="clipboard-actions">
-          <button type="button" class="primary" :disabled="localFilePastePending || status !== '已连接'" @click="pasteReadyLocalFiles()">
-            粘贴已传文件（{{ readyLocalFiles.count }}）
+        <textarea
+          :id="clipboardId"
+          aria-label="剪贴板文本"
+          v-model="text"
+          maxlength="262144"
+          :readonly="keyboardSending"
+          placeholder="粘贴文本后发送到远端"
+          @focus="release"
+        />
+        <div class="clipboard-actions">
+          <button class="primary" :disabled="keyboardSending || status !== '已连接'" @click="sendText">
+            <Send :size="16" />发送到远端
           </button>
-          <button type="button" :disabled="localFilePastePending" @click="readyLocalFiles = undefined; setClipboardInfo('已移除待粘贴文件')">移除</button>
+          <button v-if="keyboardSending" @click="stopKeyboardInput">停止输入</button>
+          <button @click="copyText">复制到本机</button>
         </div>
-        <div v-if="fileClipboard && clipboard" class="clipboard-modes">
-          <button type="button" :aria-pressed="!stationOpen" @click="stationOpen = false">文本</button>
-          <button type="button" :aria-pressed="stationOpen" @click="stationOpen = true">文件中转站</button>
-        </div>
-        <FileStation v-if="fileClipboard && stationOpen" :target="name" :drop-surface="surface"
-          :disabled="localFilePastePending || status !== '已连接'" @paste-file="pasteReadyLocalFiles" />
-        <template v-else>
-          <textarea v-if="clipboard"
-            :id="clipboardId"
-            aria-label="剪贴板文本"
-            v-model="text"
-            maxlength="262144"
-            :readonly="keyboardSending"
-            placeholder="粘贴文本后发送到远端"
-            @focus="release"
-          />
-          <div v-if="clipboard" class="clipboard-actions">
-            <button class="primary" :disabled="keyboardSending || status !== '已连接'" @click="sendText">
-              <Send :size="16" />发送到远端
-            </button>
-            <button v-if="keyboardSending" @click="stopKeyboardInput">停止输入</button>
-            <button @click="copyText">复制到本机</button>
-          </div>
-          <button v-if="clipboard && remoteClipboardTimedOut && targetOs === 'windows' && !keyboardSending"
-            type="button" class="clipboard-direct-input" :disabled="!text || status !== '已连接'"
-            title="通过键盘输入，换行会按下回车"
-            @click="sendKeyboardText(text, 'windows')">直接输入到远端</button>
-        </template>
+        <button v-if="remoteClipboardTimedOut && targetOs === 'windows' && !keyboardSending"
+          type="button" class="clipboard-direct-input" :disabled="!text || status !== '已连接'"
+          title="通过键盘输入，换行会按下回车"
+          @click="sendKeyboardText(text, 'windows')">直接输入到远端</button>
       </div>
     </section>
   </section>

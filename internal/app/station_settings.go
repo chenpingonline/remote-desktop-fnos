@@ -52,7 +52,7 @@ func (a *App) saveStationSettings(w http.ResponseWriter, r *http.Request, u User
 	}
 	raw, _ := json.Marshal(s)
 	if _, err := a.db.Exec("INSERT INTO app_settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", "file-station:"+u.UID, raw); err != nil {
-		fail(w, 500, "STORE_ERROR", "保存中转站设置失败")
+		fail(w, 500, "STORE_ERROR", "保存上传设置失败")
 		return
 	}
 	respond(w, 200, s)

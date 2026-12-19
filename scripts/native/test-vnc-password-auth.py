@@ -54,7 +54,7 @@ def connect_engine(timeout):
         raise
 
 
-def check(schemes, expected_scheme, password='synthetic-only', version='003.008', clipboard_encoding=None):
+def check(schemes, expected_scheme, password='synthetic-only', version='003.008', clipboard_encoding=None, levels=None):
     listener = socket.socket()
     listener.bind(('127.0.0.1', 0))
     listener.listen()
@@ -67,6 +67,13 @@ def check(schemes, expected_scheme, password='synthetic-only', version='003.008'
     selected = []
     failures = []
     finished = threading.Event()
+    partial = threading.Event()
+    first_sync = threading.Event()
+    inputs_received = threading.Event()
+    fallback = 'zrle ultra copyrect hextile zlib corre rre raw'
+    if levels:
+        quality, compression = levels
+        lossless = quality is None
 
     def rfb_server():
         try:
@@ -92,16 +99,44 @@ def check(schemes, expected_scheme, password='synthetic-only', version='003.008'
                 pixel_format = struct.pack('!BBBBHHHBBBxxx', 32, 24, 0, 1, 255, 255, 255, 16, 8, 0)
                 name = b'Synthetic VNC regression'
                 conn.sendall(struct.pack('!HH', 64, 48) + pixel_format + struct.pack('!I', len(name)) + name)
+                requests = 0
+                encodings = ()
                 while True:
                     opcode = exact(conn, 1)[0]
                     if opcode == 0:
                         exact(conn, 19)
                     elif opcode == 2:
                         count = struct.unpack('!xH', exact(conn, 3))[0]
-                        exact(conn, count * 4)
+                        encodings = struct.unpack(f'!{count}i', exact(conn, count * 4))
                     elif opcode == 3:
                         exact(conn, 9)
-                        conn.sendall(struct.pack('!BBHHHHHi', 0, 0, 1, 0, 0, 64, 48, 0) + b'\x30\x60\x90\x00' * (64 * 48))
+                        requests += 1
+                        raw = struct.pack('!BBHHHHHi', 0, 0, 1, 0, 0, 64, 48, 0) + b'\x30\x60\x90\x00' * (64 * 48)
+                        if levels and requests == 1:
+                            assert -256 + compression in encodings, encodings
+                            assert 16 in encodings and 0 in encodings, encodings
+                            if lossless:
+                                assert 7 not in encodings and not any(-32 <= n <= -23 for n in encodings), encodings
+                                conn.sendall(raw)
+                            else:
+                                assert encodings[0] == 7 and -32 + quality in encodings, encodings
+                                # Tight solid fill, then a Raw fallback for the next frame.
+                                conn.sendall(struct.pack('!BBHHHHHi', 0, 0, 1, 0, 0, 64, 48, 7) + b'\x80\x10\x20\x30')
+                        elif levels and requests == 2:
+                            assert first_sync.wait(5), 'no initial display sync'
+                            conn.sendall(raw[:512])
+                            partial.set()
+                            # Withhold the rest until BOTH inputs arrive. A read-side
+                            # write lock makes this impossible regardless of CPU speed.
+                            conn.settimeout(3)
+                            assert exact(conn, 8) == struct.pack('!BBxxI', 4, 1, 97)
+                            assert exact(conn, 6) == struct.pack('!BBHH', 5, 0, 10, 15)
+                            conn.sendall(raw[512:])
+                        elif levels:
+                            inputs_received.set()
+                            return
+                        else:
+                            conn.sendall(raw)
                     elif opcode == 6 and clipboard_encoding:
                         length = struct.unpack('!xxxI', exact(conn, 7))[0]
                         payload = exact(conn, length)
@@ -131,6 +166,11 @@ def check(schemes, expected_scheme, password='synthetic-only', version='003.008'
         for parts in [('size', '800', '600', '96'), ('audio',), ('video',), ('image', 'image/png', 'image/jpeg'), ('timezone', 'UTC')]:
             conn.sendall(encode(*parts))
         values = {'hostname': '127.0.0.1', 'port': str(listener.getsockname()[1]), 'password': password}
+        if levels:
+            values.update({'encodings': fallback if lossless else 'tight ' + fallback,
+                           'compress-level': str(compression), 'force-lossless': str(lossless).lower()})
+            if not lossless:
+                values['quality-level'] = str(quality)
         if clipboard_encoding:
             values['clipboard-encoding'] = clipboard_encoding
         conn.sendall(encode('connect', *(name if name.startswith('VERSION_') else values.get(name, '') for name in args[1:])))
@@ -146,6 +186,13 @@ def check(schemes, expected_scheme, password='synthetic-only', version='003.008'
             if parts[0] == 'sync':
                 assert expected_scheme is not None and size_seen, parts
                 break
+        if levels:
+            first_sync.set()
+            assert partial.wait(4), failures
+            time.sleep(.05)  # let the receiver block inside the incomplete rectangle
+            conn.sendall(encode('key', '97', '1') + encode('mouse', '10', '15', '0'))
+            assert inputs_received.wait(4), ('input blocked by a partial frame', failures)
+            print('RFB encoding and concurrent input passed:', levels)
         if clipboard_encoding:
             conn.sendall(encode('clipboard', '1', 'text/plain')
                          + encode('blob', '1', base64.b64encode(outbound.encode()).decode())
@@ -189,6 +236,8 @@ try:
         except OSError:
             time.sleep(.05)
     check([30, 2], 2, version='003.889')
+    for levels in [(6, 2), (4, 1), (0, 9), (None, 0)]:
+        check([30, 2], 2, version='003.889', levels=levels)
     check([2], 2, clipboard_encoding='UTF-8')
     check([2], 2, clipboard_encoding='ISO8859-1')
     check([30], None)

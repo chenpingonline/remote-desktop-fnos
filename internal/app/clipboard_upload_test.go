@@ -110,7 +110,7 @@ func TestBrowserClipboardFilesCreateSessionSnapshot(t *testing.T) {
 
 func TestClipboardTwoGiBBoundary(t *testing.T) {
 	const limit = 2 << 30
-	files := []localClipboardFile{{"large.bin", limit}, {"empty.txt", 0}}
+	files := []localClipboardFile{{Name: "large.bin", Size: limit}, {Name: "empty.txt", Size: 0}}
 	header, size := clipboardSnapshotHeader(files)
 	if size != limit || len(header) != 4+2*clipboardDescriptorSize ||
 		binary.LittleEndian.Uint32(header[4+68:]) != limit {

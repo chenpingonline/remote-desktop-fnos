@@ -104,8 +104,8 @@ onMounted(load);
 <template>
   <div>
     <form v-if="saved" class="remote-login-form" novalidate autocomplete="off" @submit.prevent="save">
-      <label for="remote-enabled">启用远程登录</label>
-      <button id="remote-enabled" type="button" role="switch" :aria-checked="enabled"
+      <span id="remote-enabled-label" class="field-label">启用远程登录</span>
+      <button id="remote-enabled" aria-labelledby="remote-enabled-label" type="button" role="switch" :aria-checked="enabled"
         class="remote-switch justify-self-start" @click="toggleEnabled"><span aria-hidden="true"></span></button>
       <template v-if="enabled">
         <label for="remote-port">监听端口</label>
@@ -113,7 +113,7 @@ onMounted(load);
         <label for="remote-username">登录账号</label>
         <input id="remote-username" v-model="username" name="remote-login-account" maxlength="128" autocomplete="off" required />
         <label v-if="passwordVisible" for="remote-password">登录密码</label>
-        <span v-else class="password-label">登录密码</span>
+        <span v-else class="field-label">登录密码</span>
         <div v-if="!passwordVisible" class="flex min-h-9 items-center gap-3">
           <span class="text-muted">已设置</span>
           <button id="edit-remote-password" ref="editButton" type="button" class="password-action" @click="editPassword(true)">修改密码</button>
@@ -215,7 +215,7 @@ onMounted(load);
 .remote-switch span { display: block; width: 16px; height: 16px; border-radius: 50%; background: var(--text-2); }
 .remote-switch[aria-checked="true"] { background: var(--accent); border-color: var(--accent-strong); }
 .remote-switch[aria-checked="true"] span { transform: translateX(18px); background: var(--accent-ink); }
-.remote-login-form label, .password-label { justify-self: end; font-weight: 600; color: var(--text); }
+.remote-login-form label, .field-label { justify-self: end; font-weight: 600; color: var(--text); }
 .remote-login-form input {
   min-width: 0; width: 100%; border: 1px solid var(--border-strong); border-radius: 8px;
   padding: 6px 10px; background: var(--surface); color: var(--text); font: inherit;

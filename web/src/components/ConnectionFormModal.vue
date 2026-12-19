@@ -383,10 +383,10 @@ async function submit() {
       </template>
 
       <div class="connection-fields">
-        <el-form-item label="网络唤醒">
+        <el-form-item for="" label="网络唤醒">
           <el-switch v-model="form.wolEnabled" aria-label="启用网络唤醒" />
         </el-form-item>
-        <el-form-item v-if="form.protocol === 'RDP'" class="secondary-field" label="桌面壁纸" label-width="calc(4em + 8px)">
+        <el-form-item v-if="form.protocol === 'RDP'" class="secondary-field" for="" label="桌面壁纸" label-width="calc(4em + 8px)">
           <el-switch v-model="form.wallpaper" aria-label="显示桌面壁纸" />
         </el-form-item>
       </div>
@@ -425,7 +425,7 @@ async function submit() {
           </button>
         </div>
         <div v-if="advancedOpen" class="mt-3 space-y-2">
-          <el-form-item v-for="option in compatibilityOptions" :key="option.key" :label="option.label">
+          <el-form-item v-for="option in compatibilityOptions" :key="option.key" for="" :label="option.label">
             <el-switch v-model="form[option.key]" :aria-label="option.label" />
             <el-popover trigger="click" :placement="option.placement" width="min(288px, calc(100vw - 32px))">
               <template #reference>

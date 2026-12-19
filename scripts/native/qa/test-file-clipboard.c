@@ -274,6 +274,58 @@ static void test_large_snapshot(endpoint* ep) {
     puts("CLIPRDR verified 2 GiB size, final byte and rejection one byte above.");
 }
 
+static void test_folder(endpoint* ep) {
+    FILEDESCRIPTORW entries[4] = {0};
+    const char* names[] = {"root", "root\\empty", "other", "root\\file.txt"};
+    for (int i = 0; i < 4; i++) {
+        entries[i].dwFlags = FD_ATTRIBUTES;
+        if (i < 2) entries[i].dwFileAttributes = FILE_ATTRIBUTE_DIRECTORY;
+        else {
+            entries[i].dwFlags |= FD_FILESIZE;
+            entries[i].nFileSizeLow = i;
+        }
+        for (size_t j = 0; names[i][j]; j++) entries[i].cFileName[j] = names[i][j];
+    }
+    BYTE* raw = NULL;
+    UINT32 length = 0;
+    assert(!cliprdr_serialize_file_list(entries, 4, &raw, &length));
+    CLIPRDR_FORMAT_DATA_RESPONSE response = {
+        .common = {.msgFlags = CB_RESPONSE_OK, .dataLen = length}, .requestedFormatData = raw
+    };
+    file_clipboard* f = ep->rdp.clipboard->files;
+    assert(!source_descriptors(&ep->ctx, &response));
+    assert(strstr(message, "\n0:root/\n0:root\\empty/\n2:other\n3:root\\file.txt"));
+    char command[40];
+    snprintf(command,sizeof(command),"%s:0",f->offer);
+    fetch_offer(ep->rdp.clipboard, command);
+    assert(next_request.listIndex == 3 && next_request.cbRequested == 3);
+    CLIPRDR_FILE_CONTENTS_RESPONSE data = {
+        .common.msgFlags = CB_RESPONSE_OK, .streamId = next_request.streamId,
+        .requestedData = (BYTE*)"abc", .cbRequested = 3
+    };
+    assert(!file_received(&ep->ctx, &data));
+    FILE* fp = fopen(f->download_path, "rb");
+    BYTE snapshot[4+3*DESCRIPTOR_SIZE+3];
+    assert(fp && fread(snapshot,1,sizeof(snapshot),fp) == sizeof(snapshot) && fgetc(fp) == EOF);
+    fclose(fp);
+    file_snapshot selected = {0};
+    assert(snapshot_descriptors(&selected, snapshot, sizeof(snapshot)-3));
+    assert(selected.count == 3 && !memcmp(snapshot+sizeof(snapshot)-3,"abc",3));
+    snapshot_close(&selected);
+    /* Missing parent and traversal must never be offered. */
+    raw[4+DESCRIPTOR_SIZE+72] = 'x';
+    assert(!snapshot_descriptors(&selected,raw,length));
+    raw[4+DESCRIPTOR_SIZE+72] = 'r';
+    raw[4+DESCRIPTOR_SIZE+72+10] = '.';
+    raw[4+DESCRIPTOR_SIZE+72+12] = '.';
+    raw[4+DESCRIPTOR_SIZE+72+14] = '\\';
+    assert(!snapshot_descriptors(&selected,raw,length));
+    free(raw);
+    source_clear(f);
+    memset(&next_request,0,sizeof(next_request));
+    puts("CLIPRDR directory, empty child, selected subtree, traversal rejection verified.");
+}
+
 int main(void) {
     char root[] = "/tmp/rdp-test-XXXXXX";
     assert(mkdtemp(root));
@@ -287,6 +339,7 @@ int main(void) {
     endpoint a = {0}, b = {0};
     setup(&a, src); setup(&b, dst);
     test_large_snapshot(&b);
+    test_folder(&a);
     for (size_t i = 0; i < sizeof(original); i++) original[i] = i * 137U;
     FILEDESCRIPTORW files[2] = {0};
     files[0].dwFlags = files[1].dwFlags = FD_FILESIZE | FD_ATTRIBUTES;
@@ -305,6 +358,56 @@ int main(void) {
         .common = { .msgFlags = CB_RESPONSE_OK, .dataLen = length }, .requestedFormatData = descriptors
     };
     assert(!guac_rdp_cliprdr_format_data_response(&a.ctx, &data));
+    file_clipboard* source = a.rdp.clipboard->files;
+    assert(!strncmp(message, "offer:", 6) && strstr(message, "\n300001:文\n0:z"));
+    assert(!next_request.cbRequested && !source->source_path && !source->download_path);
+    char command[48];
+    snprintf(command, sizeof(command), "%s:1", source->offer);
+    fetch_offer(a.rdp.clipboard, command);
+    assert(!strncmp(message, "download:", 9) && !next_request.cbRequested);
+    struct stat st;
+    assert(!stat(source->download_path, &st) && st.st_size == 4 + DESCRIPTOR_SIZE);
+
+    /* New copy revokes the old offer. Select only the second of two
+     * non-empty files, and prove the first is never requested. */
+    assert(!guac_rdp_cliprdr_format_list(&a.ctx, &list));
+    descriptors[4 + DESCRIPTOR_SIZE + 68] = 3;
+    assert(!guac_rdp_cliprdr_format_data_response(&a.ctx, &data));
+    fetch_offer(a.rdp.clipboard, command);
+    assert(!strcmp(message, "unavailable") && !next_request.cbRequested);
+    snprintf(command, sizeof(command), "fetch:%s:1", source->offer);
+    guac_user user = { .client = a.rdp.clipboard->client };
+    guac_stream stream = {0};
+    file_token_blob(&user, &stream, command, strlen(command));
+    assert(next_request.listIndex == 1 && next_request.cbRequested == 3);
+    CLIPRDR_FILE_CONTENTS_RESPONSE selected = {
+        .common.msgFlags = CB_RESPONSE_OK, .streamId = next_request.streamId,
+        .requestedData = (BYTE*)"xyz", .cbRequested = 3
+    };
+    assert(!file_received(&a.ctx, &selected));
+    assert(!strncmp(message, "download:", 9) && !source->source_path);
+    assert(!stat(source->download_path, &st) && st.st_size == 4 + DESCRIPTOR_SIZE + 3);
+    FILE* download = fopen(source->download_path, "rb");
+    assert(download && !fseek(download, 4 + DESCRIPTOR_SIZE, SEEK_SET));
+    char content[4] = {0};
+    assert(fread(content, 1, 3, download) == 3 && !strcmp(content, "xyz"));
+    fclose(download);
+
+    /* Replacing the selection during a read cancels the partial snapshot.
+     * Its late chunks cannot complete a new download or cross-session paste. */
+    snprintf(command, sizeof(command), "%s:0", source->offer);
+    fetch_offer(a.rdp.clipboard, command);
+    assert(next_request.listIndex == 0 && next_request.cbRequested > 0);
+    selected.streamId = next_request.streamId;
+    assert(!guac_rdp_cliprdr_format_list(&a.ctx, &list));
+    assert(!source->source.fp && !source->download_path);
+    assert(!file_received(&a.ctx, &selected) && !strcmp(message, "pending"));
+    descriptors[4 + DESCRIPTOR_SIZE + 68] = 0;
+    assert(!guac_rdp_cliprdr_format_data_response(&a.ctx, &data));
+    snprintf(command, sizeof(command), "%s:all", source->offer);
+    fetch_offer(a.rdp.clipboard, command);
+    assert(!file_received(&a.ctx, &selected)); /* stale response */
+    puts("Copy fetched no bytes; selected download, stale offer and empty file verified.");
     for (UINT32 pos = 0; pos < sizeof(original);) {
         assert(next_request.listIndex == 0 && next_request.nPositionLow == pos);
         UINT32 n = next_request.cbRequested;

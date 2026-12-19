@@ -1,139 +1,129 @@
 package app
 
 import (
+	"archive/zip"
 	"bytes"
 	"crypto/sha256"
-	"encoding/base64"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
-func enabledTransferConnection(t *testing.T, a *App) string {
-	t.Helper()
-	id := fixture(t, a)
-	var c Connection
-	if err := a.get("connections", id, "alice", &c); err != nil {
-		t.Fatal(err)
-	}
-	c.Settings.FileTransfer = true
-	object(t, call(a, "alice", "PATCH", "/connections/"+id, c))
-	return id
-}
-
-func TestFolderTransferResumesAndPublishesOnNewSession(t *testing.T) {
+func TestStationResumeAcrossSessions(t *testing.T) {
 	a := testApp(t)
-	connection := enabledTransferConnection(t, a)
-	route := "/file-transfers/" + connection + "/uploads"
-	bytesToUpload := []byte("part-one-part-two")
-	job := transferJob{Name: "项目", Entries: []transferEntry{
-		{Path: "项目/空目录", Directory: true},
-		{Path: "项目/子目录/文件.txt", Size: int64(len(bytesToUpload)), SHA256: fmt.Sprintf("%x", sha256.Sum256(bytesToUpload))},
-	}}
-	sessionID := createSession(t, a, connection)
-	start := object(t, call(a, "alice", "POST", route+"?session="+sessionID, job))
-	jobPath := route + "/" + start["id"].(string)
-	chunk := func(offset int, data []byte) float64 {
-		t.Helper()
-		r := httptest.NewRequest("PUT", Prefix+"/api/v1"+jobPath+fmt.Sprintf("/0?offset=%d", offset), bytes.NewReader(data))
-		r.Header.Set("X-Trim-Userid", "alice")
+	conn := fixture(t, a)
+	session := createSession(t, a, conn)
+	files := []localClipboardFile{{Name: "资料", Directory: true}, {Name: "资料/空目录", Directory: true}, {Name: "资料/子", Directory: true}, {Name: "资料/子/a.txt", Size: 6}}
+	digest := fmt.Sprintf("%x", sha256.Sum256([]byte("abcdef")))
+	start := func() map[string]any {
+		return object(t, call(a, "alice", "POST", "/file-station", map[string]any{"files": files, "digest": digest}))
+	}
+	id := start()["id"].(string)
+	chunk := func(offset int, data string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("PUT", Prefix+"/api/v1/file-station/"+id+fmt.Sprintf("?offset=%d", offset), bytes.NewBufferString(data))
 		r.Header.Set("Origin", a.cfg.Origin)
+		r.Header.Set("X-Trim-Userid", "alice")
 		r.Header.Set("X-CSRF-Token", a.csrfForOrigin("alice", a.cfg.Origin))
 		w := httptest.NewRecorder()
 		a.ServeHTTP(w, r)
-		return object(t, w)["offset"].(float64)
+		return w
 	}
-	if chunk(0, bytesToUpload[:8]) != 8 || chunk(0, bytesToUpload[:8]) != 8 {
-		t.Fatal("chunk retry should report the committed offset")
+	for range 2 {
+		if object(t, chunk(0, "abc"))["offset"] != float64(3) {
+			t.Fatal("duplicate chunk")
+		}
 	}
-	object(t, call(a, "alice", "DELETE", "/sessions/"+sessionID, nil))
-	newSession := createSession(t, a, connection)
-	resume := object(t, call(a, "alice", "POST", route+"?session="+newSession, job))
-	if resume["id"] != start["id"] || resume["offsets"].([]any)[0] != float64(8) {
-		t.Fatal("saved offset was lost on reconnect")
+	object(t, call(a, "alice", "DELETE", "/sessions/"+session, nil))
+	createSession(t, a, conn)
+	if resume := start(); resume["id"] != id || resume["offset"] != float64(3) {
+		t.Fatal("offset lost")
 	}
-	if chunk(8, bytesToUpload[8:]) != float64(len(bytesToUpload)) {
-		t.Fatal("second chunk did not resume")
+	for _, uid := range []string{"alice", "bob"} {
+		pending := object(t, call(a, uid, "GET", "/file-station", nil))["pending"].([]any)
+		if (len(pending) == 1) != (uid == "alice") {
+			t.Fatal("pending items not isolated")
+		}
 	}
-	drive, err := os.MkdirTemp(a.cfg.DataDir, "drive-")
+	if chunk(3, "bad").Code != 409 {
+		t.Fatal("digest mismatch accepted")
+	}
+	id = start()["id"].(string)
+	token := object(t, chunk(0, "abcdef"))["token"].(string)
+	if start()["token"] != token {
+		t.Fatal("duplicate upload")
+	}
+	f, err := os.Open(filepath.Join(a.clipboardRoot("alice"), token))
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.mu.Lock()
-	a.sessions[newSession].State = "ACTIVE"
-	a.sessions[newSession].transferPath = drive
-	a.mu.Unlock()
-	for i := 0; i < 2; i++ {
-		object(t, call(a, "alice", "POST", jobPath+"/publish", map[string]string{"session": newSession}))
+	defer f.Close()
+	got, _, ok := readSnapshot(f)
+	if !ok || len(got) != 4 || got[1] != files[1] || got[3] != files[3] {
+		t.Fatalf("damaged snapshot: %v", got)
 	}
-	got, err := os.ReadFile(filepath.Join(drive, "项目", "子目录", "文件.txt"))
-	if err != nil || !bytes.Equal(got, bytesToUpload) {
-		t.Fatalf("published file differs: %q, %v", got, err)
-	}
-	if dir, err := os.Stat(filepath.Join(drive, "项目", "空目录")); err != nil || !dir.IsDir() {
-		t.Fatal("empty directory missing", err)
-	}
-	if call(a, "bob", "POST", route, job).Code != 404 {
-		t.Fatal("another NAS user can access upload job")
-	}
-	job.Entries = append(job.Entries, transferEntry{Path: "项目/../escape", Directory: true})
-	if call(a, "alice", "POST", route, job).Code != 400 {
-		t.Fatal("relative path components were accepted")
+	if call(a, "alice", "POST", "/file-transfers/"+conn+"/uploads", nil).Code != 404 {
+		t.Fatal("old drive upload endpoint enabled")
 	}
 }
 
-func TestCapturedDownloadCanResumeWithHTTPRange(t *testing.T) {
+func TestFolderDownloadRangeAfterDisconnect(t *testing.T) {
 	a := testApp(t)
-	connection := enabledTransferConnection(t, a)
-	scope := transferScope("alice", connection)
-	capture, err := a.beginCapture(scope, uploadMIME+"8", `Folder\test.bin`)
+	conn := fixture(t, a)
+	session := createSession(t, a, conn)
+	dir := t.TempDir()
+	a.mu.Lock()
+	a.sessions[session].State = "ACTIVE"
+	a.sessions[session].clipboardPath = dir
+	a.mu.Unlock()
+	files := []localClipboardFile{{Name: "资料", Directory: true}, {Name: "资料/空目录", Directory: true}, {Name: "资料/示例.txt", Size: 8}}
+	header, _ := clipboardSnapshotHeader(files)
+	token := randomID()[:32]
+	if err := os.WriteFile(filepath.Join(dir, ".download-"+token), append(header, []byte("12345678")...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	route := "/sessions/" + session + "/clipboard-downloads/" + token
+	if call(a, "bob", "POST", route, nil).Code != 404 {
+		t.Fatal("wrong owner could stage")
+	}
+	job := object(t, call(a, "alice", "POST", route, nil))
+	object(t, call(a, "alice", "DELETE", "/sessions/"+session, nil))
+	endpoint := "/file-transfers/" + conn + "/downloads/" + job["id"].(string)
+	if call(a, "bob", "GET", endpoint, nil).Code != 404 {
+		t.Fatal("wrong owner could resume")
+	}
+	data := call(a, "alice", "GET", endpoint, nil).Body.Bytes()
+	reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil || len(reader.File) != 3 || reader.File[1].Name != "资料/空目录/" {
+		t.Fatalf("bad archive: %v", err)
+	}
+	f, err := reader.File[2].Open()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := capture.consume(base64.StdEncoding.EncodeToString([]byte("12345678"))); err != nil {
-		t.Fatal(err)
+	got, err := io.ReadAll(f)
+	f.Close()
+	if err != nil || string(got) != "12345678" {
+		t.Fatal("damaged file")
 	}
-	if !a.finishCapture(capture, true) {
-		t.Fatal("complete download not retained")
+	var members []downloadMember
+	if err = json.Unmarshal(call(a, "alice", "GET", endpoint+"?members=1", nil).Body.Bytes(), &members); err != nil || len(members) != 3 {
+		t.Fatal("bad member list", err)
 	}
-	endpoint := "/file-transfers/" + connection + "/downloads/" + capture.id
-	request := httptest.NewRequest("GET", Prefix+"/api/v1"+endpoint, nil)
-	request.Header.Set("X-Trim-Userid", "alice")
-	request.Header.Set("Range", "bytes=4-7")
+	r := httptest.NewRequest("GET", Prefix+"/api/v1"+endpoint, nil)
+	r.Header.Set("X-Trim-Userid", "alice")
+	offset := members[2].Offset
+	r.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", offset+4, offset+7))
 	w := httptest.NewRecorder()
-	a.ServeHTTP(w, request)
-	if w.Code != 206 || w.Body.String() != "5678" || w.Header().Get("Content-Range") != "bytes 4-7/8" ||
-		!strings.Contains(w.Header().Get("Content-Disposition"), "test.bin") {
-		t.Fatalf("invalid download continuation: %d %v %q", w.Code, w.Header(), w.Body.String())
+	a.ServeHTTP(w, r)
+	if w.Code != 206 || w.Body.String() != "5678" {
+		t.Fatalf("bad range %d %s", w.Code, w.Body.String())
 	}
-	if call(a, "bob", "GET", endpoint, nil).Code != 404 {
-		t.Fatal("another NAS user can access the retained file")
-	}
-}
-
-func TestTransferSizeBoundaries(t *testing.T) {
-	const limit = 2 << 30
-	hash := strings.Repeat("a", 64)
-	for _, size := range []int64{231900000, limit - 1, limit, limit + 1} {
-		want := size <= limit
-		job := transferJob{Name: "WeChatLinux_x86_64.deb"}
-		job.Entries = []transferEntry{{Path: job.Name, Size: size, SHA256: hash}}
-		if _, ok := validateTransferJob(&job); ok != want {
-			t.Errorf("resumable upload size %d accepted = %v", size, ok)
-		}
-		var stream fileUpload
-		if stream.begin([]string{"file", "1", fmt.Sprintf("%s%d", uploadMIME, size), job.Name}, nil) != want {
-			t.Errorf("stream upload size %d expected accepted = %v", size, want)
-		}
-		job = transferJob{Name: "folder", Entries: []transferEntry{
-			{Path: "folder/a", Size: size - 1, SHA256: hash},
-			{Path: "folder/b", Size: 1, SHA256: hash},
-		}}
-		if _, ok := validateTransferJob(&job); ok != want {
-			t.Errorf("folder size %d accepted = %v", size, ok)
-		}
+	object(t, call(a, "alice", "DELETE", endpoint, nil))
+	if call(a, "alice", "GET", endpoint, nil).Code != 404 {
+		t.Fatal("download retained after removal")
 	}
 }

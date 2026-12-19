@@ -32,6 +32,7 @@ assert hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest()=='8bc45675da96d
 PY
 cp "$archive" scripts/native/
 python3 scripts/fetch-freerdp.py
+python3 scripts/fetch-libvncclient.py
 freerdp_version=$(python3 -c 'import json; print(json.load(open("scripts/native/freerdp-source.json"))["version"])')
 native_image="remote-desktop-native:guac1.6.0-freerdp${freerdp_version}-$arch"
 docker build --platform "linux/$arch" -t "$native_image" scripts/native

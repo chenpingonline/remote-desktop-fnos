@@ -285,7 +285,10 @@ func fail(w http.ResponseWriter, status int, code, msg string) {
 	respond(w, status, map[string]any{"error": map[string]string{"code": code, "message": msg, "requestId": w.Header().Get("X-Request-ID")}})
 }
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	return decodeLimited(w, r, v, 64<<10)
+}
+func decodeLimited(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	d := json.NewDecoder(r.Body)
 	d.DisallowUnknownFields()
 	if e := d.Decode(v); e != nil {
@@ -386,6 +389,10 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(p, "/sessions/") {
 		id, subpath, _ := strings.Cut(strings.TrimPrefix(p, "/sessions/"), "/")
 		endpoint, upload, _ := strings.Cut(subpath, "/")
+		if endpoint == "clipboard-downloads" {
+			a.downloadClipboardFile(w, r, u, id, upload)
+			return
+		}
 		if endpoint == "clipboard-files" {
 			a.uploadClipboardFiles(w, r, u, id, upload)
 			return
@@ -397,6 +404,10 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasPrefix(p, "/file-transfers/") {
 		a.fileTransferAPI(w, r, u, strings.Split(strings.TrimPrefix(p, "/"), "/"))
+		return
+	}
+	if p == "/disk-folders" && r.Method == "GET" {
+		a.diskFolders(w, r, u)
 		return
 	}
 	if p == "/tunnel" {
@@ -715,14 +726,50 @@ func (a *App) writeObject(w http.ResponseWriter, r *http.Request, u User, kind, 
 			return
 		}
 		c := input.Connection
+		c.Settings.FileTransfer = false
+		if c.Protocol != "rdp" {
+			c.Settings.DiskPath = ""
+		}
+		if c.Settings.DiskPath == "" {
+			c.Settings.DiskWrite = false
+		}
 		if input.Credential != nil && !input.Credential.validFor(c) {
 			fail(w, 400, "INVALID_CREDENTIAL", "请填写有效的登录凭据；VNC 模式仅填写密码")
 			return
 		}
+		var old Connection
 		if !create {
-			var old Connection
 			if a.get(kind, id, u.UID, &old) != nil {
 				fail(w, 404, "NOT_FOUND", "连接不存在")
+				return
+			}
+		}
+		if !create && (old.Host != c.Host || old.Port != c.Port || old.Protocol != c.Protocol) {
+			c.Settings.DiskPath = ""
+			c.Settings.DiskWrite = false
+		}
+		if c.Settings.DiskPath != "" && (c.Settings.DiskPath != old.Settings.DiskPath || c.Settings.DiskWrite != old.Settings.DiskWrite) {
+			if !a.cfg.Gateway || u.Remote || currentRemoteLogin(r) != nil {
+				fail(w, 403, "DISK_AUTH", "请从飞牛桌面设置磁盘映射")
+				return
+			}
+			// Host permission checks may block. Recheck the saved version once
+			// the lock is back so no concurrent connection edit is lost.
+			a.mu.Unlock()
+			disk, err := openMappedDisk(r.Context(), diskCall, u.UID, c.Settings)
+			a.mu.Lock()
+			if err != nil {
+				fail(w, 403, "DISK_AUTH", "目录未授权或权限不足，请重新选择飞牛文件夹")
+				return
+			}
+			disk.root.Close()
+			if a.stopping {
+				fail(w, 503, "APP_STOPPING", "应用正在停止")
+				return
+			}
+			var latest Connection
+			if !create && (a.get(kind, id, u.UID, &latest) != nil || latest.Version != old.Version) {
+				fail(w, 409, "VERSION_CONFLICT", "连接已变更，请刷新后重试")
 				return
 			}
 		}

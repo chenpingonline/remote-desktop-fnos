@@ -475,7 +475,7 @@ export async function saveConnection(p: ConnectionInput, auth?: PendingLogin): P
       vncCompression: (p.protocol || "RDP") === "VNC" ? old?.settings?.vncCompression : undefined,
       rdpDualScreen: (p.protocol || "RDP") === "RDP" && !!old?.settings?.rdpDualScreen,
       vncQuality: (p.protocol || "RDP") === "VNC" ? old?.settings?.vncQuality : undefined,
-      fileTransfer: (p.protocol || "RDP") === "RDP" && !!old?.settings?.fileTransfer,
+      fileTransfer: false,
       fileClipboard: (p.protocol || "RDP") === "RDP" &&
         (p.fileClipboard ?? old?.settings?.fileClipboard ?? !old),
       clipboard:
@@ -512,7 +512,7 @@ export async function saveConnection(p: ConnectionInput, auth?: PendingLogin): P
   await refreshWorkspace();
   return mapConnection(saved);
 }
-export type SessionSettingChanges = { clipboard?: "text" | "disabled"; fileClipboard?: boolean; fileTransfer?: boolean; rdpDualScreen?: boolean; rdpColorDepth?: string; rdpGraphics?: string; frameRateLimit?: number; vncCompression?: number | null; vncQuality?: number | null; vncClipboardEncoding?: string };
+export type SessionSettingChanges = { clipboard?: "text" | "disabled"; fileClipboard?: boolean; diskPath?: string; diskWrite?: boolean; rdpDualScreen?: boolean; rdpColorDepth?: string; rdpGraphics?: string; frameRateLimit?: number; vncCompression?: number | null; vncQuality?: number | null; vncClipboardEncoding?: string };
 export async function saveSessionSettings(id: string, changes: SessionSettingChanges) {
   const connection = await api("/connections/" + id);
   const saved = await api("/connections/" + id, "PATCH", {

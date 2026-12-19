@@ -3,6 +3,66 @@ import { test, expect } from '@playwright/test';
 test.use({ channel: 'chrome' });
 const preview = process.env.RD_UI_PREVIEW_URL || 'http://127.0.0.1:18081/app/remote-desktop/tests/session-ui-preview.html';
 
+test('VNC stats count drawn frames, skip empty syncs and stop probing when closed', async ({ page }) => {
+  await page.goto(preview + '?workspace');
+  await page.getByRole('button', { name: '会话设置', exact: true }).click();
+  await page.getByRole('tab', { name: '画质' }).click();
+  const stats = page.locator('.session-stats');
+  await stats.locator('summary').click();
+  const values = stats.locator('dd');
+  await expect(values.nth(2)).toHaveText(/^\d+ ms$/);
+  await page.evaluate(() => {
+    for (let i = 0; i < 12; i++) (window as any).__previewSync(false);
+  });
+  await expect.poll(() => page.evaluate(() => (window as any).__latencyProbes)).toBeGreaterThanOrEqual(3);
+  await expect(values.nth(1)).toHaveText('0 帧/秒');
+  await page.evaluate(() => {
+    for (let i = 0; i < 4; i++) (window as any).__previewSync(true);
+  });
+  await expect(values.nth(1)).toHaveText('1 帧/秒');
+  await stats.locator('summary').click();
+  await expect(values).toHaveCount(0);
+  const probes = await page.evaluate(() => (window as any).__latencyProbes);
+  await page.waitForTimeout(1100);
+  expect(await page.evaluate(() => (window as any).__latencyProbes)).toBe(probes);
+});
+
+test('settings tabs keep pending changes and expose controls without scrolling through other groups', async ({ page }) => {
+  await page.goto(preview + '?workspace&rdp&files');
+  await page.getByRole('button', { name: '会话设置', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '会话设置' });
+  const common = dialog.getByRole('tab', { name: '显示' });
+  const quality = dialog.getByRole('tab', { name: '画质' });
+  const input = dialog.getByRole('tab', { name: '操控' });
+  await expect(common).toHaveAttribute('aria-selected', 'true');
+  await expect(dialog.getByRole('switch', { name: '文件剪贴板' })).toBeInViewport();
+  const scale = dialog.getByRole('combobox', { name: '显示缩放' });
+  await scale.click();
+  await page.getByRole('option', { name: '125%' }).click();
+  await common.press('ArrowRight');
+  await expect(quality).toBeFocused();
+  await dialog.getByRole('switch', { name: '桌面壁纸' }).uncheck();
+  await dialog.getByText('传输统计').click();
+  await expect(dialog.getByText('接收流量')).toBeVisible();
+  await quality.press('End');
+  await expect(input).toBeFocused();
+  await expect(dialog.getByRole('button', { name: 'Ctrl+Alt+Del' })).toBeVisible();
+  await dialog.getByRole('button', { name: '键盘粘贴说明' }).click();
+  await expect(dialog.getByText(/仅适用于 Linux/)).toBeVisible();
+  await common.click();
+  await input.click();
+  await expect(dialog.getByText(/仅适用于 Linux/)).toBeHidden();
+  await expect(dialog.locator('.session-settings-footer')).toContainText('桌面壁纸、内容大小待应用');
+  await input.press('Home');
+  await expect(common).toBeFocused();
+  await expect(scale).toHaveText('125%');
+  await quality.click();
+  await expect(dialog.getByRole('switch', { name: '桌面壁纸' })).not.toBeChecked();
+  await expect(dialog.getByText('接收流量')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+});
+
 test('an interrupted desktop reconnects in the same tab position without leaving fullscreen', async ({ page }) => {
   await page.goto(preview + '?workspace&rdp');
   const workspace = page.getByRole('region', { name: '远程会话工作区' });
@@ -52,6 +112,7 @@ test('failed sessions keep picture settings clickable and apply them on reconnec
   await page.goto(preview + '?workspace&failed');
   await expect(page.getByRole('heading', { name: '远程连接未完成' })).toBeVisible();
   await page.getByRole('button', { name: '会话设置', exact: true }).click();
+  await page.getByRole('tab', { name: '画质', exact: true }).click();
   const pictureMode = page.getByRole('combobox', { name: '画质模式', exact: true });
   // A real click must pass hit testing against the connection progress layer.
   await pictureMode.click();
@@ -60,6 +121,7 @@ test('failed sessions keep picture settings clickable and apply them on reconnec
   await page.getByRole('button', { name: '重新连接并应用', exact: true }).click();
   await expect.poll(() => page.evaluate(() => (window as any).__deletedSessions)).toContain('design-preview-1');
   await page.getByRole('button', { name: '会话设置', exact: true }).click();
+  await page.getByRole('tab', { name: '画质', exact: true }).click();
   await expect(page.getByRole('combobox', { name: '画质模式', exact: true })).toContainText('清晰优先');
 });
 
@@ -67,6 +129,7 @@ test('failed sessions keep picture settings clickable and apply them on reconnec
 test('RDP wallpaper defaults on and changes are applied on reconnect', async ({ page }) => {
   await page.goto(preview + '?workspace&rdp');
   await page.getByRole('button', { name: '会话设置', exact: true }).click();
+  await page.getByRole('tab', { name: '画质', exact: true }).click();
   const wallpaper = page.getByRole('switch', { name: '桌面壁纸' });
   await expect(wallpaper).toBeChecked();
   await expect.poll(() => page.evaluate(() => (window as any).__createdSessions.at(-1)?.wallpaper)).toBe(true);
@@ -75,6 +138,7 @@ test('RDP wallpaper defaults on and changes are applied on reconnect', async ({ 
   await page.getByRole('button', { name: '重新连接并应用', exact: true }).click();
   await expect.poll(() => page.evaluate(() => (window as any).__createdSessions.at(-1)?.wallpaper)).toBe(false);
   await page.getByRole('button', { name: '会话设置', exact: true }).click();
+  await page.getByRole('tab', { name: '画质', exact: true }).click();
   await expect(page.getByRole('switch', { name: '桌面壁纸' })).not.toBeChecked();
   await page.getByRole('switch', { name: '桌面壁纸' }).check();
   await page.getByRole('button', { name: '重新连接并应用', exact: true }).click();

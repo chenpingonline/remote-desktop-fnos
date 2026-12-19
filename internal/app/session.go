@@ -74,7 +74,7 @@ func (a *App) sessionAPI(w http.ResponseWriter, r *http.Request, u User, id stri
 		if s.TicketExpiry.After(s.ExpiresAt) {
 			s.TicketExpiry = s.ExpiresAt
 		}
-		respond(w, 200, map[string]any{"ticket": ticket, "expiresAt": s.TicketExpiry, "webSocketPath": Prefix + "/api/v1/tunnel", "subprotocol": "guacamole", "resumableFileTransfer": s.Config.Protocol == "rdp" && s.Config.Settings.FileTransfer})
+		respond(w, 200, map[string]any{"ticket": ticket, "expiresAt": s.TicketExpiry, "webSocketPath": Prefix + "/api/v1/tunnel", "subprotocol": "guacamole", "resumableFileTransfer": s.Config.Protocol == "rdp" && s.Config.Settings.FileClipboard != nil && *s.Config.Settings.FileClipboard})
 		return
 	}
 	if r.Method != "POST" || id != "" {
@@ -254,7 +254,7 @@ func validRenderMode(mode string) bool {
 
 func validFrameRateLimit(limit int) bool {
 	switch limit {
-	case 0, 15, 30, 60:
+	case -1, 0, 15, 30, 60, 120: // -1 removes the fixed pacing delay, 0 keeps adaptive defaults.
 		return true
 	default:
 		return false
@@ -310,11 +310,17 @@ func params(s *Session) map[string]string {
 		}
 		delete(p, "username")
 		delete(p, "domain")
+		// Offer Tight/JPEG only where lossy updates are allowed. Retain the
+		// existing fallback encodings for servers that don't support Tight.
+		const fallback = "zrle ultra copyrect hextile zlib corre rre raw"
+		p["encodings"] = "tight " + fallback
 		p["force-lossless"] = "false"
 		p["quality-level"] = "6"
 		p["compress-level"] = "2"
 		if s.RenderMode == "clear" {
 			p["force-lossless"] = "true"
+			p["encodings"] = fallback
+			delete(p, "quality-level")
 		}
 		if s.RenderMode == "smooth" {
 			p["quality-level"] = "4"
@@ -392,30 +398,20 @@ func (a *App) tunnel(w http.ResponseWriter, r *http.Request, u User) {
 	}
 	a.mu.Unlock()
 	defer cancel()
-	fileTransfer := s.Config.Protocol == "rdp" && s.Config.Settings.FileTransfer
-	if fileTransfer {
-		root, err := filepath.Abs(filepath.Join(a.cfg.DataDir, "rdp-transfer"))
-		if err == nil {
-			err = os.MkdirAll(root, 0700)
+	mapped := false
+	if s.Config.Protocol == "rdp" && s.Config.Settings.DiskPath != "" && s.remoteLogin == nil && a.cfg.Gateway {
+		if disk, err := openMappedDisk(ctx, diskCall, s.Owner, s.Config.Settings); err == nil {
+			defer disk.root.Close()
+			if socket, stop, err := disk.listen(ctx); err == nil {
+				defer stop()
+				p["enable-drive"] = "true"
+				p["drive-path"] = socket
+				p["drive-name"] = "fnOS"
+				p["disable-download"] = "true"
+				p["disable-upload"] = "true"
+				mapped = true
+			}
 		}
-		var dir string
-		if err == nil {
-			dir, err = os.MkdirTemp(root, "session-")
-		}
-		if err != nil {
-			a.mu.Lock()
-			a.closeLocked(s, "IO_ERROR", true)
-			a.mu.Unlock()
-			fail(w, 500, "IO_ERROR", "无法创建文件传输目录")
-			return
-		}
-		defer os.RemoveAll(dir)
-		a.mu.Lock()
-		s.transferPath = dir
-		a.mu.Unlock()
-		p["enable-drive"] = "true"
-		p["drive-path"] = dir
-		p["drive-name"] = "fnOS Transfer"
 	}
 	fileClipboard := s.Config.Protocol == "rdp" && s.Config.Settings.FileClipboard != nil && *s.Config.Settings.FileClipboard
 	if fileClipboard {
@@ -500,16 +496,11 @@ func (a *App) tunnel(w http.ResponseWriter, r *http.Request, u User) {
 		_, err := io.WriteString(up, guac.Encode(parts...))
 		return err
 	}
-	captureDownloads := fileTransfer && r.URL.Query().Get("transfer") == "resumable"
-	scope := transferScope(s.Owner, s.ConnectionID)
+	if s.Config.Settings.DiskPath != "" && !mapped {
+		_ = writeWS("disk-unavailable")
+	}
 	errs := make(chan string, 2)
 	go func() {
-		captures := make(map[string]*capturedFile)
-		defer func() {
-			for _, capture := range captures {
-				a.finishCapture(capture, false)
-			}
-		}()
 		var incomingCopy copyStream
 		seenDisplay := false
 		for {
@@ -518,54 +509,6 @@ func (a *App) tunnel(w http.ResponseWriter, r *http.Request, u User) {
 			if e != nil {
 				errs <- "UPSTREAM_DISCONNECTED"
 				return
-			}
-			if captureDownloads && len(parts) >= 2 {
-				index := parts[1]
-				switch parts[0] {
-				case "file":
-					if len(parts) != 4 || len(captures) >= 32 || captures[index] != nil {
-						_ = writeUpstream("ack", index, "Download unavailable", "256")
-						continue
-					}
-					capture, err := a.beginCapture(scope, parts[2], parts[3])
-					if err != nil {
-						_ = writeUpstream("ack", index, "Download unavailable", "256")
-						_ = writeWS("file-notice", "暂存不可用，请检查文件大小、名称和剩余空间")
-						continue
-					}
-					captures[index] = capture
-					if writeUpstream("ack", index, "OK", "0") != nil {
-						errs <- "IO_ERROR"
-						return
-					}
-					continue
-				case "blob", "end":
-					capture := captures[index]
-					if capture == nil {
-						break
-					}
-					if parts[0] == "end" {
-						delete(captures, index)
-						if a.finishCapture(capture, true) {
-							_ = writeWS("file-ready", capture.id)
-						} else {
-							_ = writeWS("file-notice", "远端文件接收不完整，请重新发送")
-						}
-						continue
-					}
-					if len(parts) != 3 || capture.consume(parts[2]) != nil {
-						delete(captures, index)
-						a.finishCapture(capture, false)
-						_ = writeUpstream("ack", index, "Download failed", "256")
-						_ = writeWS("file-notice", "无法保存远端文件，请重新发送")
-						continue
-					}
-					if writeUpstream("ack", index, "OK", "0") != nil {
-						errs <- "IO_ERROR"
-						return
-					}
-					continue
-				}
 			}
 			if copies != nil {
 				incomingCopy.observe(copies, parts)
@@ -595,7 +538,7 @@ func (a *App) tunnel(w http.ResponseWriter, r *http.Request, u User) {
 	}()
 	go func() {
 		remaining := map[string]int{}
-		var upload fileUpload
+
 		for {
 			typ, b, e := ws.Read(ctx)
 			if e != nil {
@@ -630,6 +573,17 @@ func (a *App) tunnel(w http.ResponseWriter, r *http.Request, u User) {
 					continue
 				}
 				switch op {
+				case "latency":
+					// Echo the browser's sample ID locally. This is not remote input.
+					if len(parts) != 2 || len(parts[1]) == 0 || len(parts[1]) > 10 || strings.Trim(parts[1], "0123456789") != "" {
+						errs <- "PROTOCOL_ERROR"
+						return
+					}
+					if writeWS(parts...) != nil {
+						errs <- "IO_ERROR"
+						return
+					}
+					continue
 				case "copy-selection":
 					if copies == nil || len(parts) != 2 || !validCopyID(parts[1]) {
 						errs <- "PROTOCOL_ERROR"
@@ -648,7 +602,7 @@ func (a *App) tunnel(w http.ResponseWriter, r *http.Request, u User) {
 					s.LastInput = time.Now()
 					a.mu.Unlock()
 				case "clipboard":
-					if len(parts) != 3 || len(remaining) >= 4 || parts[1] == upload.index ||
+					if len(parts) != 3 || len(remaining) >= 4 ||
 						!((s.Config.Settings.Clipboard == "text" && validTextClipboard(s.Config.Protocol, parts[2])) ||
 							(fileClipboard && parts[2] == "application/x-fnos-rdp-files")) {
 						errs <- "PROTOCOL_ERROR"
@@ -659,22 +613,10 @@ func (a *App) tunnel(w http.ResponseWriter, r *http.Request, u User) {
 						// A single 97-byte capability fits in 132 base64 characters.
 						remaining[parts[1]] = 132
 					}
-				case "file":
-					if !fileTransfer || captureDownloads || !upload.begin(parts, remaining) {
-						errs <- "PROTOCOL_ERROR"
-						return
-					}
 				case "blob":
 					if len(parts) != 3 {
 						errs <- "PROTOCOL_ERROR"
 						return
-					}
-					if upload.index != "" && parts[1] == upload.index {
-						if !upload.consume(parts[2]) {
-							errs <- "PROTOCOL_ERROR"
-							return
-						}
-						break
 					}
 					budget, ok := remaining[parts[1]]
 					if !ok || len(parts[2]) > budget {
@@ -688,9 +630,6 @@ func (a *App) tunnel(w http.ResponseWriter, r *http.Request, u User) {
 						return
 					}
 					delete(remaining, parts[1])
-					if upload.index == parts[1] {
-						upload.index = ""
-					}
 				case "ack":
 				case "disconnect":
 					errs <- "USER_CLOSED"

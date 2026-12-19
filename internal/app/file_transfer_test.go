@@ -1,25 +1,25 @@
 package app
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
-func TestFileUploadBudgetAndValidation(t *testing.T) {
-	var upload fileUpload
-	clipboard := map[string]int{"2": 64}
-	for _, args := range [][]string{
-		{"file", "2", uploadMIME + "3", "valid.txt"},
-		{"file", "01", uploadMIME + "3", "valid.txt"},
-		{"file", "3", uploadMIME + "2147483649", "valid.txt"},
-		{"file", "3", uploadMIME + "3", "folder/file.txt"},
-		{"file", "3", uploadMIME + "3", "COM¹.txt"},
-	} {
-		if upload.begin(args, clipboard) {
-			t.Fatalf("accepted invalid upload: %v", args)
+func TestClipboardTreeBoundaries(t *testing.T) {
+	root := localClipboardFile{Name: "资料", Directory: true}
+	for _, name := range []string{"../outside", "/abs", "资料/../a", "资料/COM¹.txt", "资料/dir/a", "资料/a\\b", "资料//x", "资料/a:stream", "资料/" + strings.Repeat("a", 241)} {
+		if h, _ := clipboardSnapshotHeader([]localClipboardFile{root, {Name: name}}); h != nil {
+			t.Errorf("invalid path accepted: %s", name)
 		}
 	}
-	if !upload.begin([]string{"file", "3", uploadMIME + "3", "中文.txt"}, clipboard) {
-		t.Fatal("valid upload rejected")
-	}
-	if upload.consume("YWJjZA==") || upload.consume("???") || !upload.consume("YWJj") || upload.consume("ZA==") {
-		t.Fatal("file size or base64 validation did not enforce the declared length")
+	for _, files := range [][]localClipboardFile{
+		{root, {Name: "资料/a"}, {Name: "资料/A"}},
+		{root, {Name: "资料/dir"}, {Name: "资料/dir/x"}},
+		{root, {Name: "资料/dir", Directory: true, Size: 1}},
+		{root, {Name: "资料/a", Size: fileTransferLimit}, {Name: "资料/b", Size: 1}},
+	} {
+		if h, _ := clipboardSnapshotHeader(files); h != nil {
+			t.Errorf("invalid tree accepted: %v", files)
+		}
 	}
 }

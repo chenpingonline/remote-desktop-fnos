@@ -8,7 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
+
 	"path/filepath"
 	"remote-desktop/internal/guac"
 	"remote-desktop/internal/rdpcert"
@@ -166,7 +166,7 @@ func TestTicketCompetitionAndDisplayReadiness(t *testing.T) {
 	display := make(chan struct{})
 	resized := make(chan []string, 1)
 	driveDirectory := make(chan string, 1)
-	forwardedFiles := make(chan []string, 3)
+
 	go func() {
 		c, e := listener.Accept()
 		if e != nil {
@@ -204,8 +204,7 @@ func TestTicketCompetitionAndDisplayReadiness(t *testing.T) {
 			switch parts[0] {
 			case "size":
 				resized <- parts
-			case "file", "blob", "end":
-				forwardedFiles <- parts
+
 			}
 		}
 	}()
@@ -274,6 +273,13 @@ func TestTicketCompetitionAndDisplayReadiness(t *testing.T) {
 		t.Error("display not marked active")
 	}
 	a.mu.Unlock()
+	probe := guac.Encode("latency", "123")
+	if err := ws.Write(ctx, websocket.MessageText, []byte(probe)); err != nil {
+		t.Fatal(err)
+	}
+	if _, reply, err := ws.Read(ctx); err != nil || string(reply) != probe {
+		t.Fatalf("latency probe did not return locally: %q, %v", reply, err)
+	}
 	if err := ws.Write(ctx, websocket.MessageText, []byte(guac.Encode("size", "1920", "1080"))); err != nil {
 		t.Fatal(err)
 	}
@@ -285,28 +291,10 @@ func TestTicketCompetitionAndDisplayReadiness(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("resize not forwarded to guacd")
 	}
-	var drive string
 	select {
-	case drive = <-driveDirectory:
-		info, err := os.Stat(drive)
-		if err != nil || !info.IsDir() || info.Mode().Perm() != 0700 {
-			t.Fatalf("expected private transfer directory, got %v (%v)", info, err)
-		}
-	case <-ctx.Done():
-		t.Fatal("RDP drive was not negotiated")
-	}
-	for _, want := range [][]string{{"file", "10", uploadMIME + "3", "test.txt"}, {"blob", "10", "YWJj"}, {"end", "10"}} {
-		if err := ws.Write(ctx, websocket.MessageText, []byte(guac.Encode(want...))); err != nil {
-			t.Fatal(err)
-		}
-		select {
-		case got := <-forwardedFiles:
-			if guac.Encode(got...) != guac.Encode(want...) {
-				t.Fatalf("unexpected file instruction: %v", got)
-			}
-		case <-ctx.Done():
-			t.Fatalf("missing forwarded file instruction: %v", want)
-		}
+	case <-driveDirectory:
+		t.Fatal("legacy fileTransfer setting must never mount a disk")
+	default:
 	}
 	ws.Write(ctx, websocket.MessageText, []byte(guac.Encode("disconnect")))
 	deadline := time.Now().Add(time.Second)
@@ -314,8 +302,7 @@ func TestTicketCompetitionAndDisplayReadiness(t *testing.T) {
 	for time.Now().Before(deadline) {
 		a.mu.Lock()
 		closed = a.sessions[sid].State == "CLOSED"
-		_, driveErr := os.Stat(drive)
-		closed = closed && os.IsNotExist(driveErr)
+
 		a.mu.Unlock()
 		if closed {
 			break
@@ -323,7 +310,7 @@ func TestTicketCompetitionAndDisplayReadiness(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 	if !closed {
-		t.Fatal("explicit disconnect did not close the session and remove its transfer drive")
+		t.Fatal("explicit disconnect did not close the session")
 	}
 	object(t, call(a, "alice", "DELETE", "/sessions/"+sid, nil))
 	ws.CloseNow()

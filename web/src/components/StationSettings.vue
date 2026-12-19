@@ -46,12 +46,12 @@ async function save() {
 </script>
 
 <template>
-  <form ref="form" class="station-settings" aria-label="中转站设置" novalidate
+  <form ref="form" class="station-settings" aria-label="上传设置" novalidate
     @submit.prevent="save" @keydown.esc.stop.prevent="!saving && emit('close')"
-    @input="error = ''" @dragover.prevent @drop.prevent>
+    @input="error = ''" @dragover.prevent.stop @drop.prevent.stop>
     <div class="heading">
-      <button type="button" aria-label="返回中转站" :disabled="saving" @click="emit('close')"><ArrowLeft :size="17" /></button>
-      <strong>中转站设置</strong>
+      <button type="button" aria-label="返回上传列表" :disabled="saving" @click="emit('close')"><ArrowLeft :size="17" /></button>
+      <strong>上传设置</strong>
       <button type="button" class="reset" :disabled="saving" @click="reset">恢复默认</button>
     </div>
     <div class="fields">

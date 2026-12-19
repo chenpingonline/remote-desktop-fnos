@@ -1,6 +1,23 @@
 package app
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
+
+func TestVNCEncodingPreferences(t *testing.T) {
+	quality, compression := 0, 9
+	s := Session{Config: Connection{Protocol: "vnc", Settings: Settings{
+		VNCQuality: &quality, VNCCompression: &compression,
+	}}, RenderMode: "smooth"}
+	if p := params(&s); p["quality-level"] != "0" || p["compress-level"] != "9" {
+		t.Fatalf("explicit levels overwritten: %v", p)
+	}
+	s.RenderMode = "clear"
+	if p := params(&s); p["quality-level"] != "" || p["compress-level"] != "9" {
+		t.Fatalf("lossless mode advertised JPEG or dropped compression: %v", p)
+	}
+}
 
 func TestDynamicDisplaySizeBounds(t *testing.T) {
 	for _, parts := range [][]string{
@@ -59,6 +76,10 @@ func TestRenderModeNegotiation(t *testing.T) {
 		})
 		t.Run("vnc/"+mode, func(t *testing.T) {
 			p := params(&Session{Config: Connection{Protocol: "vnc"}, RenderMode: mode})
+			if strings.HasPrefix(p["encodings"], "tight ") != (mode != "clear") ||
+				!strings.HasSuffix(p["encodings"], "zrle ultra copyrect hextile zlib corre rre raw") {
+				t.Fatalf("incorrect VNC encoding order: %q", p["encodings"])
+			}
 			if _, ok := p["disable-gfx"]; ok {
 				t.Fatal("RDP graphics parameter leaked into VNC")
 			}
@@ -188,12 +209,14 @@ func TestFrameRateLimitNegotiation(t *testing.T) {
 		if _, ok := params(session)["fnos-max-fps"]; ok {
 			t.Fatalf("%s auto must preserve the default native cadence", protocol)
 		}
-		session.Config.Settings.FrameRateLimit = 30
-		if got := params(session)["fnos-max-fps"]; got != "30" {
-			t.Fatalf("%s frame rate limit = %q", protocol, got)
+		for limit, want := range map[int]string{-1: "-1", 15: "15", 30: "30", 60: "60", 120: "120"} {
+			session.Config.Settings.FrameRateLimit = limit
+			if got := params(session)["fnos-max-fps"]; got != want {
+				t.Fatalf("%s frame rate limit %d = %q, want %q", protocol, limit, got, want)
+			}
 		}
 	}
-	for _, value := range []int{-1, 10, 45, 144} {
+	for _, value := range []int{-2, 10, 45, 90, 121, 144} {
 		if validFrameRateLimit(value) {
 			t.Fatalf("accepted unsupported frame rate %d", value)
 		}

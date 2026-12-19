@@ -1,0 +1,27 @@
+--- a/src/protocols/vnc/vnc.c
++++ b/src/protocols/vnc/vnc.c
+@@ -235,4 +235,12 @@
+         rfb_client->appData.encodingsString = strdup(vnc_settings->encodings);
+ 
++    /* rfbInitClient sends SetEncodings during the initial handshake. */
++    rfb_client->appData.enableJPEG = !vnc_settings->lossless;
++    if (vnc_settings->compress_level >= 0 && vnc_settings->compress_level <= 9)
++        rfb_client->appData.compressLevel = vnc_settings->compress_level;
++
++    if (vnc_settings->quality_level >= 0 && vnc_settings->quality_level <= 9)
++        rfb_client->appData.qualityLevel = vnc_settings->quality_level;
++
+     /* Connect */
+     if (rfbInitClient(rfb_client, NULL, NULL))
+@@ -600,11 +608,4 @@
+             settings->lossless);
+ 
+-    /* If compression and display quality have been configured, set those. */
+-    if (settings->compress_level >= 0 && settings->compress_level <= 9)
+-        rfb_client->appData.compressLevel = settings->compress_level;
+-
+-    if (settings->quality_level >= 0 && settings->quality_level <= 9)
+-        rfb_client->appData.qualityLevel = settings->quality_level;
+-
+     /* If not read-only, set an appropriate cursor */
+     if (settings->read_only == 0) {

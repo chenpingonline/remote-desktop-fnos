@@ -1,3 +1,4 @@
+import { finishDiskAuth } from "./disk-auth";
 import { createApp } from "vue";
 import ElementPlus from "element-plus";
 import zhCn from "element-plus/es/locale/lang/zh-cn";
@@ -12,4 +13,4 @@ import "./assets/main.css";
 const app = createApp(App).use(router).use(ElementPlus, { locale: zhCn });
 app.config.errorHandler = (error) =>
   toast((error as Error).message || "操作失败", { tone: "danger" });
-app.mount("#app");
+if (!finishDiskAuth()) app.mount("#app");

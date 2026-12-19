@@ -42,7 +42,8 @@ const sessions = ref<
     clipboard: boolean;
     vncClipboardEncoding?: string;
     fileClipboard: boolean;
-    fileTransfer: boolean;
+    diskPath?: string;
+    diskWrite?: boolean;
     rdpDualScreen: boolean;
     rdpColorDepth?: string;
     rdpGraphics?: string;
@@ -201,8 +202,8 @@ async function start(
   flow.step = 2;
   flow.mode = "running";
   flow.error = "";
-  const renderMode = loadRenderMode(c.protocol);
-  const resolutionMode = flow.resolutionMode ?? loadResolutionMode(c.protocol);
+  const renderMode = loadRenderMode(c.protocol, c.id);
+  const resolutionMode = flow.resolutionMode ?? loadResolutionMode(c.protocol, c.id);
   const wallpaper = sessionWallpapers.get(c.id) ?? c.settings?.wallpaper ?? loadWallpaper();
   const s = await api("/sessions", "POST", {
     renderMode,
@@ -240,7 +241,8 @@ async function start(
     vncCompression: c.settings.vncCompression,
     rdpDualScreen: c.protocol === "rdp" && !!c.settings.rdpDualScreen,
     vncQuality: c.settings.vncQuality,
-    fileTransfer: c.protocol === "rdp" && !!c.settings.fileTransfer,
+    diskPath: c.settings.diskPath,
+    diskWrite: c.settings.diskWrite,
     fileClipboard: c.protocol === "rdp" && !!c.settings.fileClipboard,
     vncClipboardEncoding: c.settings.vncClipboardEncoding,
     clipboard: c.settings.clipboard === "text",
@@ -679,6 +681,7 @@ onBeforeUnmount(() => {
           role="tabpanel"
           :aria-labelledby="`remote-tab-${s.id}`"
           toolbar-target="#remote-session-toolbar"
+          :toolbar-pinned="pinned"
           :active="ui.remote.open && active === s.id"
           :session-id="s.id"
           :name="s.name"
@@ -688,7 +691,8 @@ onBeforeUnmount(() => {
           :clipboard="s.clipboard"
           :vnc-clipboard-encoding="s.vncClipboardEncoding"
           :file-clipboard="s.fileClipboard"
-          :file-transfer="s.fileTransfer"
+          :disk-path="s.diskPath"
+          :disk-write="s.diskWrite"
           :rdp-dual-screen="s.rdpDualScreen"
           :rdp-color-depth="s.rdpColorDepth"
           :rdp-graphics="s.rdpGraphics"
@@ -829,11 +833,11 @@ onBeforeUnmount(() => {
 .remote-toolbar-handle::before {
   content: "";
   width: 64px;
-  height: 5px;
+  height: 3px;
   margin-top: 1px;
   border-radius: 6px;
-  background: rgb(255 255 255 / 72%);
-  box-shadow: 0 0 0 1px rgb(0 0 0 / 22%), 0 1px 4px #0004;
+  background: rgb(255 255 255 / 36%);
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 14%);
 }
 .remote-toolbar-handle:focus-visible { outline: 2px solid var(--accent-strong); outline-offset: -2px; }
 @media (pointer: coarse) {

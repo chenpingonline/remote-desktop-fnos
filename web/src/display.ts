@@ -8,16 +8,25 @@ export function fixedResolution(mode: string, dpi = 96) {
   if (width < 320 || width > 4096 || height < 200 || height > 2160 || mode !== `${width}x${height}`) return undefined;
   return { width, height, dpi };
 }
-export function loadResolutionMode(protocol: string) {
+// A preset belongs to the same RDP connection as its frame rate limit.
+// Keep older browser-wide choices as defaults until the user makes a selection.
+function preferenceKey(key: string, protocol: string, connectionId?: string) {
+  return protocol === "rdp" && connectionId ? key + "." + connectionId : key;
+}
+function readPreference(key: string, protocol: string, connectionId?: string) {
+  const scoped = preferenceKey(key, protocol, connectionId);
+  return localStorage.getItem(scoped) ?? (scoped !== key ? localStorage.getItem(key) : null);
+}
+export function loadResolutionMode(protocol: string, connectionId?: string) {
   if (protocol !== "rdp") return "auto";
   try {
-    const mode = localStorage.getItem(`remote-desktop.resolution.${protocol}`) || "auto";
+    const mode = readPreference(`remote-desktop.resolution.${protocol}`, protocol, connectionId) || "auto";
     return fixedResolution(mode) ? mode : "auto";
   } catch { return "auto"; }
 }
-export function saveResolutionMode(protocol: string, mode: string) {
+export function saveResolutionMode(protocol: string, mode: string, connectionId?: string) {
   if (mode !== "auto" && !fixedResolution(mode)) return;
-  try { localStorage.setItem(`remote-desktop.resolution.${protocol}`, mode); } catch { /* Current session remains usable. */ }
+  try { localStorage.setItem(preferenceKey(`remote-desktop.resolution.${protocol}`, protocol, connectionId), mode); } catch { /* Current session remains usable. */ }
 }
 // RDP supports desktop scaling from 100% to 200% in this application.
 export function pixelRatio() {
@@ -84,15 +93,22 @@ export const renderModeOptions = [
   { value: "clear", label: "清晰优先" },
 ];
 export type RenderMode = "balanced" | "smooth" | "clear";
-export function loadRenderMode(protocol: string): RenderMode {
+export const qualityPresets = [
+  { id: "auto", label: "自动", resolution: "auto", renderMode: "balanced", fps: "0", format: "" },
+  { id: "720p", label: "流畅", resolution: "1280x720", renderMode: "smooth", fps: "30", format: "720P" },
+  { id: "1080p", label: "高清", resolution: "1920x1080", renderMode: "balanced", fps: "30", format: "1080P" },
+  { id: "2k", label: "超清", resolution: "2560x1440", renderMode: "balanced", fps: "60", format: "2K" },
+  { id: "4k", label: "极清", resolution: "3840x2160", renderMode: "balanced", fps: "60", format: "4K" },
+] as const;
+export function loadRenderMode(protocol: string, connectionId?: string): RenderMode {
   try {
-    const value = localStorage.getItem(`remote-desktop.render-mode.${protocol}`);
+    const value = readPreference(`remote-desktop.render-mode.${protocol}`, protocol, connectionId);
     return value === "clear" || value === "smooth" ? value : "balanced";
   } catch { return "balanced"; }
 }
-export function saveRenderMode(protocol: string, mode: string) {
+export function saveRenderMode(protocol: string, mode: string, connectionId?: string) {
   if (!renderModeOptions.some(option => option.value === mode)) return;
-  try { localStorage.setItem(`remote-desktop.render-mode.${protocol}`, mode); } catch { /* Current session remains usable. */ }
+  try { localStorage.setItem(preferenceKey(`remote-desktop.render-mode.${protocol}`, protocol, connectionId), mode); } catch { /* Current session remains usable. */ }
 }
 // Only automatic RDP resolution is capped. Explicit resolutions remain authoritative.
 export function performanceDisplay(width: number, height: number, scale = 1, mode = "auto", profile = "balanced", ratio = pixelRatio()) {

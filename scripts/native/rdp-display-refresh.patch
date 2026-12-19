@@ -1,0 +1,197 @@
+--- a/src/protocols/rdp/channels/disp.h
++++ b/src/protocols/rdp/channels/disp.h
+@@ -21,6 +21,7 @@
+ #define GUAC_RDP_CHANNELS_DISP_H
+ 
+ #include "settings.h"
++#include <pthread.h>
+ 
+ #include <freerdp/client/disp.h>
+ #include <freerdp/freerdp.h>
+@@ -57,6 +58,12 @@
+      * Display control interface.
+      */
+     DispClientContext* disp;
++
++    /* FreeRDP's DVC callbacks and the Guacamole input/render threads share
++     * the pending layout. Channel callbacks must not take message_lock. */
++    pthread_mutex_t layout_lock;
++    int caps_received;
++    int scale_pending;
+ 
+     /**
+      * The timestamp of the last display update request, or 0 if no request
+--- a/src/protocols/rdp/channels/disp.c
++++ b/src/protocols/rdp/channels/disp.c
+@@ -41,6 +41,9 @@
+ 
+     /* Not yet connected */
+     disp->disp = NULL;
++    pthread_mutex_init(&disp->layout_lock, NULL);
++    disp->caps_received = 0;
++    disp->scale_pending = 0;
+ 
+     /* No requests have been made */
+     disp->last_request = guac_timestamp_current();
+@@ -53,7 +56,22 @@
+ }
+ 
+ void guac_rdp_disp_free(guac_rdp_disp* disp) {
++    pthread_mutex_destroy(&disp->layout_lock);
+     guac_mem_free(disp);
++}
++
++/* Wait until the server is ready. As in FreeRDP's xf_DisplayControlCaps,
++ * leave a full resize interval after CAPS before sending a layout. */
++static UINT guac_rdp_disp_caps(DispClientContext* channel, UINT32 max_monitors,
++        UINT32 area_a, UINT32 area_b) {
++    guac_rdp_disp* disp = channel->custom;
++    pthread_mutex_lock(&disp->layout_lock);
++    if (disp->disp == channel && !disp->caps_received && max_monitors > 0) {
++        disp->caps_received = 1;
++        disp->last_request = guac_timestamp_current();
++    }
++    pthread_mutex_unlock(&disp->layout_lock);
++    return CHANNEL_RC_OK;
+ }
+ 
+ /**
+@@ -85,14 +103,18 @@
+     if (strcmp(args->name, DISP_DVC_CHANNEL_NAME) != 0)
+         return;
+ 
+-    /* Init module with current display size */
+-    guac_rdp_disp_set_size(guac_disp, rdp_client->settings,
+-            context->instance, guac_rdp_get_width(context->instance),
+-            guac_rdp_get_height(context->instance));
+-
+-    /* Store reference to the display update plugin once it's connected */
+     DispClientContext* disp = (DispClientContext*) args->pInterface;
++    if (!disp || !disp->SendMonitorLayout)
++        return;
++
++    pthread_mutex_lock(&guac_disp->layout_lock);
+     guac_disp->disp = disp;
++    guac_disp->caps_received = 0;
++    guac_disp->scale_pending = rdp_client->settings->resize_method == GUAC_RESIZE_DISPLAY_UPDATE
++            && rdp_client->settings->resolution > 96;
++    disp->custom = guac_disp;
++    disp->DisplayControlCaps = guac_rdp_disp_caps;
++    pthread_mutex_unlock(&guac_disp->layout_lock);
+ 
+     guac_client_log(client, GUAC_LOG_DEBUG, "Display update channel "
+             "will be used for display size changes.");
+@@ -128,7 +150,11 @@
+         return;
+ 
+     /* Channel is no longer connected */
++    pthread_mutex_lock(&guac_disp->layout_lock);
+     guac_disp->disp = NULL;
++    guac_disp->caps_received = 0;
++    guac_disp->scale_pending = 0;
++    pthread_mutex_unlock(&guac_disp->layout_lock);
+ 
+     guac_client_log(client, GUAC_LOG_DEBUG, "Display update channel "
+             "disconnected.");
+@@ -178,20 +204,35 @@
+         width -= 1;
+ 
+     /* Store deferred size */
++    pthread_mutex_lock(&disp->layout_lock);
+     disp->requested_width = width;
+     disp->requested_height = height;
++    pthread_mutex_unlock(&disp->layout_lock);
+ 
+     /* Send display update notification if possible */
+     guac_rdp_disp_update_size(disp, settings, rdp_inst);
+ 
+ }
+ 
+-void guac_rdp_disp_update_size(guac_rdp_disp* disp,
++static void guac_rdp_disp_update_locked(guac_rdp_disp* disp,
+         guac_rdp_settings* settings, freerdp* rdp_inst) {
+ 
+     int width = disp->requested_width;
+     int height = disp->requested_height;
+ 
++    if (settings->resize_method == GUAC_RESIZE_DISPLAY_UPDATE) {
++        if (!rdp_inst || !disp->disp || !disp->caps_received)
++            return;
++
++        /* A matching framebuffer says nothing about the scale of a resumed
++         * Windows session. Reassert it once, using the latest queued size
++         * or the active desktop. Never replace a queued resize on connect. */
++        if (disp->scale_pending && !width && !height) {
++            width = guac_rdp_get_width(rdp_inst) & ~1;
++            height = guac_rdp_get_height(rdp_inst);
++        }
++    }
++
+     /* Do not update size if no requests have been received */
+     if (width == 0 || height == 0)
+         return;
+@@ -202,8 +243,8 @@
+     if (now - disp->last_request <= GUAC_RDP_DISP_UPDATE_INTERVAL)
+         return;
+ 
+-    /* Do NOT send requests unless the size will change */
+-    if (rdp_inst != NULL
++    /* A normal resize also carries the pending scale. */
++    if (!disp->scale_pending && rdp_inst != NULL
+             && width == guac_rdp_get_width(rdp_inst)
+             && height == guac_rdp_get_height(rdp_inst))
+         return;
+@@ -238,20 +279,29 @@
+             .DeviceScaleFactor = 100
+         }};
+ 
+-        /* Send display update notification if display channel is connected */
+-        if (disp->disp != NULL) {
+-
+-            guac_client* client = disp->client;
+-            guac_rdp_client* rdp_client = (guac_rdp_client*) client->data;
+-
+-            pthread_mutex_lock(&(rdp_client->message_lock));
+-            disp->disp->SendMonitorLayout(disp->disp, 1, monitors);
+-            pthread_mutex_unlock(&(rdp_client->message_lock));
+-
+-        }
+-
++        UINT result = disp->disp->SendMonitorLayout(disp->disp, 1, monitors);
++        if (disp->scale_pending && result == CHANNEL_RC_OK)
++            guac_client_log(disp->client, GUAC_LOG_DEBUG,
++                    "Sent RDP display layout %ix%i at %u%% after CAPS",
++                    width, height, desktop_scale);
++        disp->scale_pending = 0;
++        if (result != CHANNEL_RC_OK)
++            guac_client_log(disp->client, GUAC_LOG_WARNING,
++                    "RDP display layout %ix%i at %u%% failed (%u)",
++                    width, height, desktop_scale, result);
+     }
+-
++}
++
++void guac_rdp_disp_update_size(guac_rdp_disp* disp,
++        guac_rdp_settings* settings, freerdp* rdp_inst) {
++    guac_rdp_client* rdp_client = disp->client->data;
++    if (settings->resize_method == GUAC_RESIZE_NONE)
++        return;
++    pthread_mutex_lock(&rdp_client->message_lock);
++    pthread_mutex_lock(&disp->layout_lock);
++    guac_rdp_disp_update_locked(disp, settings, rdp_inst);
++    pthread_mutex_unlock(&disp->layout_lock);
++    pthread_mutex_unlock(&rdp_client->message_lock);
+ }
+ 
+ int guac_rdp_disp_reconnect_needed(guac_rdp_disp* disp) {
+@@ -271,7 +321,8 @@
+ }
+ 
+ void guac_rdp_disp_reconnect_complete(guac_rdp_disp* disp) {
++    pthread_mutex_lock(&disp->layout_lock);
+     disp->reconnect_needed = 0;
+     disp->last_request = guac_timestamp_current();
+-}
+-
++    pthread_mutex_unlock(&disp->layout_lock);
++}

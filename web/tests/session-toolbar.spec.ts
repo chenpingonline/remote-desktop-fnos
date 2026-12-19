@@ -53,9 +53,55 @@ test("pinning reserves exactly the toolbar height, hovering never resizes RDP", 
   await expect(panel).toBeVisible();
   expect(await heights(page)).toEqual([]);
   await handle(page).hover();
+  await pin(page).evaluate(button => button.addEventListener("click", () => {
+    (window as any).__pinTime = Date.now();
+  }, { once: true }));
   await pin(page).click();
   await expect.poll(() => heights(page)).toEqual([800 - header]);
+  const latency = await page.evaluate(() => (window as any).__displayRequests[0].time - (window as any).__pinTime);
+  expect(latency).toBeLessThan(200);
   expect(await viewport(page)).toEqual([header, 800 - header]);
+});
+
+test("rapid pin changes keep only the latest size while waiting for the previous frame", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("remote-desktop.toolbar-pinned", "false"));
+  await page.goto(preview + "&resize-delay=850");
+  await page.waitForFunction(() => document.querySelector('.remote-session-status[data-state="connected"]'));
+  await handle(page).hover();
+  const header = await headerHeight(page);
+  await pin(page).click();
+  await page.waitForFunction(() => (window as any).__displayRequests.length === 1);
+  await pin(page).click();
+  await pin(page).click();
+  await page.waitForTimeout(1200);
+  expect(await heights(page)).toEqual([800 - header]);
+  expect(await viewport(page)).toEqual([header, 800 - header]);
+});
+
+test("a pinned toolbar follows the final window height after a burst of changes", async ({ page }) => {
+  await page.goto(preview);
+  await expect(page.getByRole("tab", { selected: true })).toHaveAccessibleName(/已连接/);
+  const header = await headerHeight(page);
+  await expect.poll(() => heights(page)).toEqual([800 - header]);
+  for (const height of [780, 750, 720]) {
+    await page.setViewportSize({ width: 1280, height });
+  }
+  await expect.poll(() => heights(page)).toEqual([800 - header, 720 - header]);
+  expect(await viewport(page)).toEqual([header, 720 - header]);
+});
+
+test("pinning with a fixed resolution only changes the local viewport", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("remote-desktop.resolution.rdp", "1280x720"));
+  await page.goto(preview + "&ignore-resize");
+  await expect(page.getByRole("tab", { selected: true })).toHaveAccessibleName(/已连接/);
+  expect(await startHeight(page)).toBe(720);
+  await pin(page).click();
+  await page.mouse.move(100, 200);
+  await expect(handle(page)).toBeVisible();
+  await handle(page).hover();
+  await pin(page).click();
+  await page.waitForTimeout(750);
+  expect(await heights(page)).toEqual([]);
 });
 
 test.describe("touch toolbar", () => {

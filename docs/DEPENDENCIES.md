@@ -4,8 +4,10 @@
 | --- | --- |
 | Go 模块 | go.mod / go.sum（纯 Go modernc SQLite，coder/websocket） |
 | Vue / Vite / TypeScript / Lucide / Playwright | web/package-lock.json；Node 仅构建和 QA 时使用 |
+| @trimjs/web-app | 0.5.0，飞牛目录选择及授权回调，锁定于 web/package-lock.json |
 | Apache Guacamole JS | 1.6.0，源码 SHA-256 `81f9fd5a7b4377fb0ee295d0d4fec92e9667f2aafaa3d0ed8937f535deabdee4` |
 | Apache Guacamole server | 1.6.0，源码 SHA-256 `8bc45675da96d7b6f39728160181e3d4ff3c08f460f6d26de5805b642bf13f2b` |
+| LibVNCClient | Debian bookworm 0.9.14+dfsg-1+deb12u2。运行 `scripts/fetch-libvncclient.py` 获取并校验上游归档与 Debian 补丁集，`scripts/native/build-libvncclient.sh` 依次应用发行版补丁和本项目的 `libvncclient-write.patch`，检查头文件配置一致后编译私有客户端库。 |
 | FreeRDP / WinPR | 3.33.1，官方发布源码及 SHA-256 锁定于 `scripts/native/freerdp-source.json`；在 bookworm 中源码编译，不再安装 freerdp2-dev |
 | 原生系统依赖 | Debian bookworm；产物内 dependencies.tsv 记录确切版本，系统库尚未切换到 apt 固定快照 |
 | FPK 工具 | 本地 fnpack 1.2.3 原生模板；manifest 版本为唯一版本源 |

@@ -92,7 +92,7 @@ function openSearch() {
       <button type="button" class="flex h-11 w-full items-center gap-2.5 rounded-[9px] px-2 text-ui-13 font-medium hover:bg-sidebar-hover nav:h-9"
         @click="toggleSidebar(false); stationOpen = true">
         <HardDrive :size="16" :stroke-width="1.8" class="opacity-80" />
-        文件中转站<span v-if="stationProgress" class="ml-auto tabular-nums">{{ stationProgress }}</span>
+        上传文件<span v-if="stationProgress" class="ml-auto tabular-nums">{{ stationProgress }}</span>
       </button>
 
       <div class="my-3 border-t border-sidebar-line"></div>
@@ -155,7 +155,7 @@ function openSearch() {
       </div>
     </div>
   </aside>
-  <BaseModal :open="stationOpen" title="文件中转站" @close="stationOpen = false">
+  <BaseModal :open="stationOpen" title="上传文件" @close="stationOpen = false">
     <FileStation v-if="stationOpen" />
   </BaseModal>
 </template>

@@ -1,8 +1,9 @@
 // Shared by the desktop tabs of one workspace. Only the authenticated owner's
 // gateway can resolve a token. The bytes never enter the browser clipboard.
+type ReadFiles = () => Promise<string | undefined> | undefined;
 function newOffer(source: string, detecting: boolean) {
-  let finish!: (token?: string) => void;
-  const ready = new Promise<string | undefined>((resolve) => { finish = resolve; });
+  let finish!: (read?: ReadFiles) => void;
+  const ready = new Promise<ReadFiles | undefined>((resolve) => { finish = resolve; });
   return { source, detecting, ready, finish };
 }
 export const fileClipboardMime = "application/x-fnos-rdp-files";
@@ -27,9 +28,9 @@ export function beginFileOffer(source: string, detecting = false) {
   clearTimeout(timeout);
   timeout = setTimeout(clearFileOffer, detecting ? 1500 : 300000);
 }
-export function finishFileOffer(source: string, token: string) {
+export function finishFileOffer(source: string, read: ReadFiles) {
   if (current?.source !== source) return;
   clearTimeout(timeout);
-  current.finish(token);
+  current.finish(read);
 }
 export function fileOffer() { return current; }

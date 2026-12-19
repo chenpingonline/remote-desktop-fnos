@@ -1,5 +1,8 @@
 // Local visual review only. Not included in the production Vite build.
 import { createApp, h, nextTick } from 'vue';
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
+import type { StationFile } from "../src/clipboard-upload";
 import Desktop from '../src/Desktop.vue';
 import Guacamole from '../src/vendor/guacamole.js';
 import '@fontsource-variable/manrope';
@@ -30,13 +33,14 @@ const interruptedSessions = new Set<string>();
 let sessionCounter = 0;
 const transferCalls: string[] = [];
 (window as any).__transferCalls = transferCalls;
-let transferOffsets: number[] = [];
-let interruptTransfer = true;
+
+let interruptTransfer = previewParams.has("interrupt-upload");
+const savedDownloads: any[] = [];
 const transferMock = previewParams.has("resumable");
-const stationItems = new Map<string, {id:string; name:string; size:number; token:string; offset:number; expires:string}>();
+const stationItems = new Map<string, StationFile & { offset: number; source?: string }>();
 let stationSerial = 0;
 let stationSettings = { fileMiB: 2048, totalMiB: 4096, maxFiles: 64, keepHours: 24 };
-const clipboardUploadSizes = new Map<string, number>();
+const hashes = new Map<string, ReturnType<typeof sha256.create>>();
 
 const nativeFetch = window.fetch.bind(window);
 window.fetch = async (input, init) => {
@@ -45,13 +49,24 @@ window.fetch = async (input, init) => {
     const path = new URL(url, location.origin).pathname.split('/api/v1/')[1];
     let data: any = { items: [] };
     if (filePreview && path === "file-station" && init?.method === "POST") {
-      const [file] = JSON.parse(String(init.body)).files;
-      const id = (++stationSerial).toString(16).padStart(32, "0");
-      data = { ...file, id, offset: 0, token: file.size ? "" : "d".repeat(64) + "/" + id, expires: new Date(Date.now()+stationSettings.keepHours*3600000).toISOString() };
-      stationItems.set(id, data);
-      fileTrace.push("station:" + file.name);
+      const { files = [{ name: "报告.pdf", size: 512 }, { name: "示例.txt", size: 3 }], source, digest } = JSON.parse(String(init.body));
+      const existing = Array.from(stationItems.values()).find(item => source ? item.source === source :
+        digest && item.expected === digest && JSON.stringify(item.files) === JSON.stringify(files));
+      if (existing) data = existing;
+      else {
+        const id = (++stationSerial).toString(16).padStart(32, "0");
+        const size = files.reduce((total: number, file: File) => total + file.size, 0);
+        const roots = files.filter((f: File) => !f.name.includes("/"));
+        const name = files[0].name + (roots.length > 1 ? " 等 " + roots.length + " 个文件" : "");
+        data = { files, source, expected: digest, name, size, id, offset: 0, token: size && !source ? "" : "d".repeat(64) + "/" + id,
+          expires: new Date(Date.now() + stationSettings.keepHours * 3600000).toISOString() };
+        if (!source && size) hashes.set(id, sha256.create());
+        if (!source && !size) data.digest = bytesToHex(sha256(new Uint8Array()));
+        stationItems.set(id, data);
+        fileTrace.push("station:" + files.map((file: File) => file.name).join(","));
+      }
     } else if (filePreview && path === "file-station") {
-      data = {items: Array.from(stationItems.values()).filter(item => item.token), settings: stationSettings};
+      data = {pending: Array.from(stationItems.values()).filter(item => !item.token), items: Array.from(stationItems.values()).filter(item => item.token), settings: stationSettings};
     } else if (filePreview && path === "file-station/settings" && init?.method === "PUT") {
       stationSettings = JSON.parse(String(init.body));
       data = stationSettings;
@@ -59,50 +74,42 @@ window.fetch = async (input, init) => {
       const id = path.split("/")[1];
       if (init?.method === "DELETE") stationItems.delete(id);
       else {
+        (window as any).__clipboardUploadsStarted = ((window as any).__clipboardUploadsStarted ?? 0) + 1;
+        const delay = Number(previewParams.get("clipboard-upload-delay"));
+        if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+        (window as any).__clipboardUploadsFinished = ((window as any).__clipboardUploadsFinished ?? 0) + 1;
         data = stationItems.get(id);
-        data.offset += (init!.body as Blob).size;
-        if (data.offset === data.size) data.token = "d".repeat(64) + "/" + id;
-      }
-    } else if (transferMock && path.startsWith("file-transfers/")) {
-      const segments = path.split("/");
-      if (segments[2] === "downloads") data = [];
-      else if (segments.length === 3) {
-        const manifest = JSON.parse(String(init?.body));
-        if (!transferOffsets.length) transferOffsets = manifest.entries.map(() => 0);
-        transferCalls.push("manifest:" + manifest.entries.map((entry: { path: string }) => entry.path).join(","));
-        data = { id: "transfer-id", offsets: transferOffsets };
-      } else if (path.endsWith("/publish")) {
-        transferCalls.push("published");
-        data = { published: true };
-      } else {
-        const index = Number(segments.at(-1));
-        const offset = Number(new URL(url, location.origin).searchParams.get("offset"));
-        transferCalls.push("chunk:" + offset);
-        transferOffsets[index] = offset + (init?.body as Blob).size;
+        const body = init!.body as Blob;
+        hashes.get(id)!.update(new Uint8Array(await body.arrayBuffer()));
+        if (previewParams.has("interrupt-upload")) transferCalls.push("chunk:" + new URL(url, location.origin).searchParams.get("offset"));
+        data.offset += body.size;
+        data.received = data.offset;
+        if (data.offset === data.size) {
+          data.token = "d".repeat(64) + "/" + id;
+          data.digest = bytesToHex(hashes.get(id)!.digest());
+          hashes.delete(id);
+        }
         if (interruptTransfer) {
           interruptTransfer = false;
           throw new TypeError("Simulated response lost after commit");
         }
-        data = { offset: transferOffsets[index] };
       }
-    }
-    else if (filePreview && path.endsWith('/clipboard-files') && init?.method === 'POST') {
-      const files = (JSON.parse(String(init.body)) as { files: File[] }).files;
-      const size = files.reduce((total, file) => total + file.size, 0);
-      clipboardUploadSizes.set(path.split('/')[1], size);
-      fileTrace.push('upload:' + files.map(file => file.name).join(','));
-      data = { id: 'b'.repeat(32), offset: 0 };
-      if (!size) data.token = path.split('/')[1] + '/' + data.id;
-    }
-    else if (filePreview && path.includes('/clipboard-files/') && init?.method === 'PUT') {
-      (window as any).__clipboardUploadsStarted = ((window as any).__clipboardUploadsStarted ?? 0) + 1;
-      const delay = Number(previewParams.get('clipboard-upload-delay'));
-      if (delay) await new Promise(resolve => setTimeout(resolve, delay));
-      (window as any).__clipboardUploadsFinished = ((window as any).__clipboardUploadsFinished ?? 0) + 1;
-      const segments = path.split('/');
-      const offset = Number(new URL(url, location.origin).searchParams.get('offset')) + (init.body as Blob).size;
-      data = { id: segments[3], offset };
-      if (offset === clipboardUploadSizes.get(segments[1])) data.token = segments[1] + '/' + segments[3];
+    } else if (path === "disk-folders") {
+      const paths = previewParams.has("no-disks") ? [] : ["/vol1/1000/工作资料", "/vol1/1000/文档"];
+      data = { paths, writable: previewParams.has("ordinary") ? [] : paths };
+    } else if (path.includes("/clipboard-downloads/")) {
+      if (previewParams.has("incomplete")) return new Response(JSON.stringify({ error: { message: "文件接收不完整，请重新发送" } }), {status: 404});
+      data = { id: "c".repeat(64), path: previewParams.has("copy-folder") ? "资料.zip" : "示例.txt", size: 3, folder: previewParams.has("copy-folder") };
+      savedDownloads.push(data);
+    } else if (path.startsWith("file-transfers/")) {
+      if (init?.method === "DELETE") savedDownloads.length = 0;
+      if (url.includes("?members=1")) {
+        data = [{ name: "资料", directory: true }, { name: "资料/空目录", directory: true },
+          { name: "资料/示例.txt", size: 3, offset: 0, sha256: "3608bca1e44ea6c4d268eb6db02260269892c0b42b86bbf1e77a6fa16c3c9282" }];
+      } else if (new Headers(init?.headers).get("Range") === "bytes=0-2") {
+        transferCalls.push("range:0-2");
+        return new Response("xyz", { status: 206, headers: { "Content-Range": "bytes 0-2/3" } });
+      } else data = savedDownloads;
     }
     else if (path === 'me') data = { uid: 'preview', name: '界面验收' };
     else if (path === 'connections') data = { items: mockConnections };
@@ -161,6 +168,10 @@ const NativeSocket = window.WebSocket;
   readyState = 0; protocol = 'guacamole'; onopen: any; onmessage: any; onclose: any; onerror: any;
   constructor(url: string, protocols: string[]) {
     if (!url.includes('/session-preview-tunnel')) return new NativeSocket(url, protocols);
+    (window as any).__previewSync = (draw = false) => {
+      const paint = draw ? encode('rect', 0, 0, 0, 4, 4) + encode('cfill', 14, 0, 50, 60, 70, 255) : '';
+      this.push(paint + encode('sync', Date.now()));
+    };
     (window as any).__offerDownload = (name: string, data: string, size = data.length) => {
       this.download = { data };
       this.push(encode('file', 95, 'application/octet-stream;size=' + size, name));
@@ -184,8 +195,9 @@ const NativeSocket = window.WebSocket;
   heldTextIds: string[] = [];
   fileStream?: string;
   installed = false;
+  copied = false;
   clipboardEvent(text: string) {
-    this.push(encode('clipboard', 90, fileMime) + encode('blob', 90, btoa(text)) + encode('end', 90));
+    this.push(encode('clipboard', 90, fileMime) + encode('blob', 90, btoa(String.fromCharCode(...new TextEncoder().encode(text)))) + encode('end', 90));
   }
   acknowledgeText(id: string) {
     this.push(encode('clipboard', 91, 'application/x-fnos-rdp-text-status') + encode('blob', 91, btoa(id + ':ok')) + encode('end', 91));
@@ -194,7 +206,10 @@ const NativeSocket = window.WebSocket;
   send(raw: string) {
     this.parser.oninstruction = (op: string, args: string[]) => {
       if (op === 'key') keyRequests.push(args);
-      if (op === '' && args[0] === 'ping') {
+      if (op === 'latency') {
+        (window as any).__latencyProbes = ((window as any).__latencyProbes ?? 0) + 1;
+        setTimeout(() => this.push(encode('latency', ...args)), 16);
+      } else if (op === '' && args[0] === 'ping') {
         setTimeout(() => this.push(encode('', ...args)), 0);
       } else if (op === 'size') {
         const [width, height] = args.map(Number);
@@ -235,16 +250,24 @@ const NativeSocket = window.WebSocket;
         } else setTimeout(() => this.acknowledgeText(id), 0);
       } else if (filePreview && op === 'key' && args[1] === '1') {
         if (args[0] === '99') {
+          this.copied = true;
           fileTrace.push('copy');
           setTimeout(() => this.clipboardEvent('pending'), 80);
-          setTimeout(() => this.clipboardEvent('a'.repeat(32)), 250);
-        } else if (args[0] === '118') fileTrace.push(this.installed ? 'paste' : 'premature-paste');
+          setTimeout(() => this.clipboardEvent('offer:' + 'a'.repeat(32) + (previewParams.has("copy-folder")
+            ? '\n0:资料/\n0:资料\\空目录/\n3:资料\\示例.txt\n2:其他.txt' : '\n512:报告.pdf\n3:示例.txt')), 250);
+          (window as any).__clearCopiedFiles = () => this.clipboardEvent('clear');
+        } else if (args[0] === '118') fileTrace.push(this.installed ? 'paste' : this.copied ? 'local-paste' : 'premature-paste');
       } else if (filePreview && op === 'clipboard' && args[1] === fileMime) {
         this.fileStream = args[0];
       } else if (filePreview && op === 'blob' && args[0] === this.fileStream) {
         const cap = atob(args[1]);
         this.fileStream = undefined;
-        if (/^[0-9a-f]{64}\/[0-9a-f]{32}$/.test(cap)) {
+        if (cap.startsWith('fetch:')) {
+          const [, key, selection] = cap.split(':');
+          fileTrace.push('fetch:' + selection);
+          setTimeout(() => this.clipboardEvent(selection === 'all' ? 'b'.repeat(32)
+            : 'download:' + key + ':' + selection + ':' + 'c'.repeat(32)), 100);
+        } else if (/^[0-9a-f]{64}\/[0-9a-f]{32}$/.test(cap)) {
           fileTrace.push('install');
           setTimeout(() => { this.installed = true; this.clipboardEvent('installed:' + cap); }, Number(previewParams.get('clipboard-install-delay')) || 100);
         }
@@ -264,7 +287,7 @@ if (workspacePreview) {
   const { ui } = await import('../src/stores/ui');
   const { default: ElementPlus } = await import('element-plus');
   await import('element-plus/dist/index.css');
-  backend.user = { uid: 'preview', name: '界面验收', admin: true };
+  backend.user = { uid: 'preview', name: '界面验收', admin: !previewParams.has('ordinary') };
   await refreshWorkspace();
   state.settings.confirmDisconnect = true;
   state.settings.theme = new URLSearchParams(location.search).get('theme') === 'dark' ? 'dark' : 'light';
@@ -276,6 +299,20 @@ if (workspacePreview) {
     await nextTick();
   };
   await (window as any).__openPreview(0);
+  if (previewParams.has("quality-preview")) {
+    const showQuality = () => {
+      if (!document.querySelector('.remote-session-status[data-state="connected"]')) return;
+      document.querySelector<HTMLButtonElement>('.remote-toolbar-handle')?.click();
+      document.querySelector<HTMLButtonElement>('button[aria-label="会话设置"][aria-expanded="false"]')?.click();
+      const quality = document.querySelector<HTMLButtonElement>('.session-settings .settings-tabs [role=tab]:nth-child(2)');
+      if (!quality?.clientWidth) return;
+      observer.disconnect();
+      quality.click();
+    };
+    const observer = new MutationObserver(showQuality);
+    observer.observe(document.body, { subtree: true, childList: true, attributes: true });
+    showQuality();
+  }
 } else createApp({ render: () => {
   const desktop = h(Desktop, { sessionId: 'design-preview', name: 'win', protocol: 'rdp', clipboard: true, active: true });
   return previewParams.has('overlay')
