@@ -94,7 +94,11 @@ window.fetch = async (input, init) => {
           throw new TypeError("Simulated response lost after commit");
         }
       }
+    } else if (path === "capabilities") {
+      data = { fileTransfer: true, diskMappingNotice: previewParams.has("legacy-fnos")
+        ? "磁盘映射需要 fnOS 1.2.0401 或更高版本，请升级飞牛系统后再使用。" : "" };
     } else if (path === "disk-folders") {
+      if (previewParams.has("legacy-fnos")) fileTrace.push("unexpected-disk-request");
       const paths = previewParams.has("no-disks") ? [] : ["/vol1/1000/工作资料", "/vol1/1000/文档"];
       data = { paths, writable: previewParams.has("ordinary") ? [] : paths };
     } else if (path.includes("/clipboard-downloads/")) {

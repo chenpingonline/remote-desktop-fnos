@@ -10,12 +10,39 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
 )
+
+const diskUpgrade = "磁盘映射需要 fnOS 1.2.0401 或更高版本，请升级飞牛系统后再使用。"
+
+func diskMappingNotice() string {
+	// The build is decimal even when fnOS pads it with a leading zero.
+	full := strings.TrimPrefix(strings.TrimSpace(os.Getenv("TRIM_SYS_VERSION")), "v")
+	for _, parts := range [][]string{
+		strings.Split(full, "."),
+		{os.Getenv("TRIM_SYS_VERSION_MAJOR"), os.Getenv("TRIM_SYS_VERSION_MINOR"), os.Getenv("TRIM_SYS_VERSION_BUILD")},
+	} {
+		if len(parts) != 3 {
+			continue
+		}
+		major, e1 := strconv.ParseUint(parts[0], 10, 32)
+		minor, e2 := strconv.ParseUint(parts[1], 10, 32)
+		build, e3 := strconv.ParseUint(parts[2], 10, 32)
+		if e1 != nil || e2 != nil || e3 != nil {
+			continue
+		}
+		if slices.Compare([]uint64{major, minor, build}, []uint64{1, 2, 401}) < 0 {
+			return diskUpgrade
+		}
+		return ""
+	}
+	return "无法识别飞牛系统版本，磁盘映射已停用。请确认 fnOS 为 1.2.0401 或更高版本。"
+}
 
 // The broker runs as the package user. Only this process needs the fnOS
 // token. guacd receives an already checked fd over a private session socket.
@@ -82,6 +109,10 @@ func (a *App) diskFolders(w http.ResponseWriter, r *http.Request, u User) {
 	uid, _ := strconv.Atoi(u.UID)
 	if !a.cfg.Gateway || u.Remote || currentRemoteLogin(r) != nil || uid <= 0 {
 		fail(w, 403, "DISK_GATEWAY", "请从飞牛桌面授权文件夹")
+		return
+	}
+	if notice := diskMappingNotice(); notice != "" {
+		fail(w, 403, "DISK_VERSION", notice)
 		return
 	}
 	paths, err := sharedDisks(r.Context(), diskCall)

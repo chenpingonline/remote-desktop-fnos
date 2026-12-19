@@ -78,6 +78,21 @@ test("saving a copied folder preserves empty subdirectories and skips verified f
 });
 
 for (const width of [1280, 390]) {
+  test("old fnOS only disables disk mapping at width " + width, async ({page}) => {
+    await page.setViewportSize({width, height: 844});
+    await page.goto(preview + "&files&legacy-fnos");
+    await expect(page.getByRole("tab", { selected: true })).toHaveAccessibleName(/已连接/);
+    await page.getByRole("button", {name:"会话设置", exact:true}).click();
+    await page.getByRole("tab", {name:"磁盘映射"}).click();
+    const notice = page.getByText(/磁盘映射需要 fnOS 1\.2\.0401/);
+    await expect(notice).toBeInViewport({ratio:1});
+    await expect(page.getByRole("button", {name:"授权飞牛文件夹"})).toHaveCount(0);
+    await expect(page.getByRole("combobox", {name:"飞牛目录"})).toHaveCount(0);
+    expect(await page.evaluate(() => (window as any).__fileTrace)).not.toContain("unexpected-disk-request");
+    await page.getByRole("button", {name:"文件传输", exact:true}).click();
+    await expect(page.getByRole("tab", {name:"上传文件"})).toBeVisible();
+  });
+
   test("disk mapping starts off and new folders are read-only at width " + width, async ({page}) => {
     await page.setViewportSize({width, height: 844});
     await page.emulateMedia({colorScheme: width === 390 ? "dark" : "light"});

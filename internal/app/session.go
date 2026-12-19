@@ -124,6 +124,11 @@ func (a *App) sessionAPI(w http.ResponseWriter, r *http.Request, u User, id stri
 			fail(w, 409, "CERTIFICATE_CONFIRMATION_REQUIRED", err.Error())
 			return
 		}
+		// Skip mounting for this session only. Keep the saved grant for a later system upgrade.
+		if c.Settings.DiskPath != "" && diskMappingNotice() != "" {
+			c.Settings.DiskPath = ""
+			c.Settings.DiskWrite = false
+		}
 	}
 	origin, _ := browserOrigin(r)
 	if in.Wallpaper == nil {

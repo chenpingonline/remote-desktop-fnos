@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { displayScales, displayTransform, fixedResolution, performanceDisplay, loadWallpaper, saveWallpaper, loadRenderMode, saveRenderMode, renderModeOptions, type RenderMode, loadDisplayScale, saveDisplayScale, qualityPresets, loadResolutionMode, saveResolutionMode } from "./display";
 import SessionResolution from "./components/SessionResolution.vue";
+import MobileKeyboardDock from "./components/MobileKeyboardDock.vue";
 import DiskMapping from "./components/DiskMapping.vue";
 import FileStation from "./components/FileStation.vue";
 import AppSelect from "./components/AppSelect.vue";
@@ -205,6 +206,7 @@ const localMac = /Mac|iPhone|iPad/.test(navigator.platform);
 // iPad Safari can identify itself as a Mac when requesting desktop sites.
 const showMobileKeyboard = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
   || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const floatingKeyboard = computed(() => showMobileKeyboard && !!props.toolbarTarget && !props.toolbarPinned);
 const pasteStorageKey = `remote-desktop.vnc-paste.${props.connectionId || props.sessionId}`;
 function loadPasteModifier() {
   try { const saved=localStorage.getItem(pasteStorageKey);if(saved==='ctrl'||saved==='command')return saved; } catch {}
@@ -605,13 +607,12 @@ function resetMobileInput() {
   field.value = mobileInputMarker;
   field.setSelectionRange(field.value.length, field.value.length);
 }
-function openMobileKeyboard() {
+function toggleMobileKeyboard() {
   const field = mobileKeyboardInput.value;
   if (!field || status.value !== "已连接" || props.active === false) return;
+  if (mobileKeyboardFocused.value) return returnToCanvas();
   settingsOpen.value = false;
   clipboardOpen.value = transferOpen.value = false;
-  // A trusted button press can reopen the keyboard even if the browser kept focus.
-  if (document.activeElement === field) field.blur();
   field.readOnly = false;
   resetMobileInput();
   field.focus({ preventScroll: true });
@@ -630,9 +631,16 @@ function blurMobileKeyboard() {
   resetMobileComposition();
   viewportSize();
 }
+let closingMobileKeyboard = false;
 function returnToCanvas() {
-  mobileKeyboardInput.value?.blur();
-  if (props.active !== false) canvas.value?.focus({ preventScroll: true });
+  // Restoring focus is local. Safari can block dismissal on a clipboard permission prompt.
+  closingMobileKeyboard = true;
+  try {
+    mobileKeyboardInput.value?.blur();
+    if (props.active !== false) canvas.value?.focus({ preventScroll: true });
+  } finally {
+    closingMobileKeyboard = false;
+  }
 }
 function operateCanvas(event: PointerEvent) {
   if (stationDropPending) invalidateLocalFileDestination();
@@ -722,8 +730,10 @@ function release() {
   for (const mapped of new Set(heldModifiers.values())) client?.sendKeyEvent(0, mapped);
   heldModifiers.clear();
 }
+// An embedded session's own visual viewport can stay fixed when the OS keyboard closes.
+const keyboardVisualViewport = window.frameElement?.ownerDocument.defaultView?.visualViewport ?? window.visualViewport;
 function visibleHeight() {
-  return window.visualViewport?.height ?? window.innerHeight;
+  return keyboardVisualViewport?.height ?? window.innerHeight;
 }
 function cancelKeyboardRestore() {
   clearTimeout(keyboardRestoreTimer);
@@ -1276,6 +1286,7 @@ function transferText(value: string, mode: "send" | "paste" | "sync" = "send") {
   });
 }
 async function syncLocalClipboard() {
+  if (closingMobileKeyboard) return;
   // Regaining focus must not overwrite a remote file selection with local text.
   if (copiedFiles.value.length) return;
   if (localFilePastePending.value || keyboardPaste.value || remoteClipboardTimedOut.value || useRemoteClipboard || !clipboardActive() || (props.fileClipboard && fileOffer())) return;
@@ -1556,7 +1567,7 @@ onMounted(async () => {
   window.addEventListener("blur", leaveWorkspace);
   window.addEventListener("focus", syncLocalClipboard);
   window.addEventListener("resize", updateViewport);
-  window.visualViewport?.addEventListener("resize", trackKeyboardViewport);
+  keyboardVisualViewport?.addEventListener("resize", trackKeyboardViewport);
   document.addEventListener("fullscreenchange", updateViewport);
   try {
     const t = await api("/sessions/" + props.sessionId + "/ticket", "POST", {});
@@ -1736,7 +1747,7 @@ onBeforeUnmount(() => {
   clearTimeout(resizeTimer);
   clearTimeout(resizeRetry);
   observer?.disconnect();
-  window.visualViewport?.removeEventListener("resize", trackKeyboardViewport);
+  keyboardVisualViewport?.removeEventListener("resize", trackKeyboardViewport);
   window.removeEventListener("resize", updateViewport);
   document.removeEventListener("fullscreenchange", updateViewport);
   document.removeEventListener("visibilitychange", onVisibilityChange);
@@ -1789,8 +1800,9 @@ onBeforeUnmount(() => {
             </span>
             <span v-if="!toolbarTarget">文件传输</span>
           </button>
-          <button v-if="showMobileKeyboard" type="button" class="mobile-keyboard-button" :class="{ 'session-settings-active': mobileKeyboardFocused }"
-            :disabled="status !== '已连接'" aria-label="键盘" title="打开本机键盘" @click="openMobileKeyboard">
+          <button v-if="showMobileKeyboard && !floatingKeyboard" type="button" class="mobile-keyboard-button" :class="{ 'session-settings-active': mobileKeyboardFocused }"
+            :disabled="status !== '已连接'" aria-label="键盘" :aria-pressed="mobileKeyboardFocused"
+            :title="mobileKeyboardFocused ? '收起本机键盘' : '打开本机键盘'" @pointerdown.prevent @click="toggleMobileKeyboard">
             <Keyboard :size="16" aria-hidden="true"/><span class="mobile-keyboard-label">键盘</span>
           </button>
           <button v-if="!toolbarTarget" aria-label="全屏" @click="fullscreen"><Maximize :size="16"/></button>
@@ -1968,6 +1980,8 @@ onBeforeUnmount(() => {
       @keydown.capture="clipboardShortcut"
       @paste.capture="pasteClipboard"
     ><div ref="surface" class="remote-surface" /></div>
+    <MobileKeyboardDock v-if="floatingKeyboard && active && status === '已连接'"
+      :open="mobileKeyboardFocused" @toggle="toggleMobileKeyboard" />
     <textarea v-if="showMobileKeyboard" ref="mobileKeyboardInput" class="mobile-keyboard-input" tabindex="-1"
       aria-label="远程键盘输入" readonly inputmode="text" enterkeyhint="enter" autocomplete="off"
       autocapitalize="off" autocorrect="off" spellcheck="false"

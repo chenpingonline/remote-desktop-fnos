@@ -23,6 +23,7 @@ test("pinning reserves exactly the toolbar height, hovering never resizes RDP", 
   await pin(page).click();
   await page.mouse.move(220, 240);
   await expect(handle(page)).toBeVisible();
+  await expect(page.locator(".keyboard-dock")).toHaveCount(0);
   await expect.poll(() => heights(page)).toEqual([800 - header, 800]);
   for (let i = 0; i < 2; i++) {
     await page.mouse.move(600, 2);

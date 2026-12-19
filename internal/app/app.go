@@ -466,7 +466,7 @@ func (a *App) route(w http.ResponseWriter, r *http.Request, u User, p string) {
 		respond(w, 200, map[string]any{
 			"version": a.cfg.Version, "engineReachable": e == nil, "engineVerified": false,
 			"rdp": "待实机验证", "vnc": "待实机验证（密码或无密码）", "clipboard": "显式文本面板；兼容性待验证",
-			"fileTransfer": true, "audio": false,
+			"fileTransfer": true, "audio": false, "diskMappingNotice": diskMappingNotice(),
 			"perUserLimit": a.limits.PerUser, "totalLimit": a.limits.Total,
 			"disablePerUserLimit": a.limits.DisablePerUserLimit, "disableTotalLimit": a.limits.DisableTotalLimit,
 			"idleTimeoutMinutes": a.limits.IdleMinutes, "maxDurationHours": a.limits.MaxHours,
@@ -749,6 +749,10 @@ func (a *App) writeObject(w http.ResponseWriter, r *http.Request, u User, kind, 
 			c.Settings.DiskWrite = false
 		}
 		if c.Settings.DiskPath != "" && (c.Settings.DiskPath != old.Settings.DiskPath || c.Settings.DiskWrite != old.Settings.DiskWrite) {
+			if notice := diskMappingNotice(); notice != "" {
+				fail(w, 403, "DISK_VERSION", notice)
+				return
+			}
 			if !a.cfg.Gateway || u.Remote || currentRemoteLogin(r) != nil {
 				fail(w, 403, "DISK_AUTH", "请从飞牛桌面设置磁盘映射")
 				return

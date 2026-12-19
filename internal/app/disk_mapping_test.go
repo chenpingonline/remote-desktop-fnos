@@ -119,7 +119,52 @@ func TestDiskMapping(t *testing.T) {
 	}
 }
 
+func TestDiskMappingVersion(t *testing.T) {
+	for _, key := range []string{"MAJOR", "MINOR", "BUILD"} {
+		t.Setenv("TRIM_SYS_VERSION_"+key, "")
+	}
+	for version, supported := range map[string]bool{
+		"1.1.3100": false, "1.2.0400": false, "1.2.0401": true, "1.2.401": true,
+		"1.2.1010": true, "1.10.0001": true, "2.0.0000": true, "": false, "invalid": false,
+	} {
+		t.Setenv("TRIM_SYS_VERSION", version)
+		if (diskMappingNotice() == "") != supported {
+			t.Errorf("unexpected mapping support for %q", version)
+		}
+	}
+	t.Setenv("TRIM_SYS_VERSION", "")
+	t.Setenv("TRIM_SYS_VERSION_MAJOR", "1")
+	t.Setenv("TRIM_SYS_VERSION_MINOR", "2")
+	t.Setenv("TRIM_SYS_VERSION_BUILD", "0401")
+	if diskMappingNotice() != "" {
+		t.Fatal("split version fields ignored")
+	}
+}
+
+func TestLegacySystemSkipsSavedMapping(t *testing.T) {
+	t.Setenv("TRIM_SYS_VERSION", "1.1.3100")
+	a := testApp(t)
+	id := fixture(t, a)
+	if _, err := a.db.Exec(`UPDATE objects SET data=json_set(CAST(data AS TEXT),
+		'$.settings.diskPath','/vol1/docs','$.settings.diskWrite',json('true'),
+		'$.settings.fileClipboard',json('true')) WHERE kind='connections' AND id=?`, id); err != nil {
+		t.Fatal(err)
+	}
+	sid := createSession(t, a, id)
+	a.mu.Lock()
+	settings := a.sessions[sid].Config.Settings
+	a.mu.Unlock()
+	if settings.DiskPath != "" || settings.DiskWrite || settings.FileClipboard == nil || !*settings.FileClipboard {
+		t.Fatal("session should keep file transfer without mounting a drive")
+	}
+	var saved Connection
+	if a.get("connections", id, "alice", &saved) != nil || saved.Settings.DiskPath != "/vol1/docs" || !saved.Settings.DiskWrite {
+		t.Fatal("saved mapping changed")
+	}
+}
+
 func TestMappingConnectionSettings(t *testing.T) {
+	t.Setenv("TRIM_SYS_VERSION", "1.2.0401")
 	a := testApp(t)
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -205,6 +250,30 @@ func TestMappingConnectionSettings(t *testing.T) {
 	if c.Settings.DiskPath != root || c.Settings.DiskWrite {
 		t.Fatal("read-only mapping not saved")
 	}
+	t.Setenv("TRIM_SYS_VERSION", "1.2.0400")
+	caps := object(t, call(a, "1000", "GET", "/capabilities", nil))
+	if caps["diskMappingNotice"] != diskUpgrade || caps["fileTransfer"] != true {
+		t.Fatal("unexpected capabilities on old system")
+	}
+	if call(a, "1000", "GET", "/disk-folders", nil).Code != 403 {
+		t.Fatal("old system exposed folders")
+	}
+	c.Name = "renamed"
+	object(t, call(a, "1000", "PATCH", "/connections/"+id, c))
+	c = get()
+	if c.Settings.DiskPath != root {
+		t.Fatal("unrelated change cleared the mapping")
+	}
+	create.Settings.DiskPath = root
+	create.Settings.DiskWrite = false
+	if call(a, "1000", "POST", "/connections", create).Code != 403 {
+		t.Fatal("old system accepted new mapping")
+	}
+	c.Settings.DiskWrite = true
+	if call(a, "1000", "PATCH", "/connections/"+id, c).Code != 403 {
+		t.Fatal("old system accepted mapping change")
+	}
+	c = get()
 	c.Host = "other.example"
 	object(t, call(a, "1000", "PATCH", "/connections/"+id, c))
 	if get().Settings.DiskPath != "" {

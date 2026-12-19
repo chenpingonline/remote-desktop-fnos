@@ -9,7 +9,8 @@ import { diskSDK } from "../disk-auth";
 const path = defineModel<string>("path", { required: true });
 const writable = defineModel<boolean>("writable", { required: true });
 defineProps<{ unavailable: boolean }>();
-const canAuthorize = computed(() => !!backend.user?.admin && !backend.user.remote);
+const notice = computed(() => backend.capabilities.diskMappingNotice as string | undefined);
+const canAuthorize = computed(() => !notice.value && !!backend.user?.admin && !backend.user.remote);
 const folders = ref<string[]>([]);
 const writeFolders = ref<string[]>([]);
 const loaded = ref(false);
@@ -32,6 +33,7 @@ function select(value: string) {
 
 let request = 0;
 async function refresh(selected?: string) {
+  if (notice.value) return;
   const current = ++request;
   try {
     const result = await api<{ paths: string[]; writable: string[] }>("/disk-folders");
@@ -87,7 +89,8 @@ onBeforeUnmount(() => { active = false; channel?.close(); });
 <template>
   <section class="session-settings-group">
     <div class="session-card">
-      <p v-if="backend.user?.remote">请从飞牛桌面设置磁盘映射。远程登录时不挂载目录。</p>
+      <p v-if="notice" role="status">{{ notice }}</p>
+      <p v-else-if="backend.user?.remote">请从飞牛桌面设置磁盘映射。远程登录时不挂载目录。</p>
       <template v-else>
         <div class="session-row disk-row" :class="{ admin: canAuthorize }">
           <span>飞牛目录</span>
